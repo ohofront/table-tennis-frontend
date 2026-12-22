@@ -131,7 +131,35 @@ async function backend(page: Page, role: "ADMIN" | "USER" | null = null) {
       currentRole = null;
       return send({});
     }
-    if (path === "/auth/signup") return send(players[0]);
+    if (path === "/auth/check-email") {
+      const email = url.searchParams.get("email") ?? "";
+      if (email === "taken@example.com") {
+        return send({
+          success: true,
+          data: { available: false, message: "이미 사용 중인 이메일입니다." },
+        });
+      }
+      return send({
+        success: true,
+        data: { available: true, message: "사용 가능한 이메일입니다." },
+      });
+    }
+    if (path === "/auth/signup") {
+      const signupBody = body as { email?: string } | undefined;
+      if (signupBody?.email === "race@example.com") {
+        return send(
+          {
+            success: false,
+            error: {
+              code: "CONFLICT",
+              message: "이미 사용 중인 이메일입니다.",
+            },
+          },
+          409,
+        );
+      }
+      return send(players[0]);
+    }
     if (path === "/dashboard/today-matches")
       return send([
         match,
@@ -418,4 +446,53 @@ test("API 오류와 재시도 버튼", async ({ page }) => {
     page.getByText("데이터를 불러오지 못했습니다").first(),
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "다시 시도" })).toHaveCount(3);
+});
+test("회원가입 이메일 중복 사전 검증 및 409 에러 표시", async ({ page }) => {
+  const requests = await backend(page);
+  await page.goto("/signup");
+
+  const emailInput = page.getByLabel("이메일", { exact: true });
+  const checkBtn = page.getByRole("button", { name: "중복 확인" });
+  const submitBtn = page.getByRole("button", { name: "가입하기" });
+
+  await expect(submitBtn).toBeDisabled();
+
+  // 1. 잘못된 이메일 형식: API 호출 없이 클라이언트 유효성 오류 표시
+  await emailInput.fill("invalid-email");
+  await checkBtn.click();
+  await expect(page.getByText("이메일을 확인해주세요.")).toBeVisible();
+  expect(requests.some((r) => r.path === "/auth/check-email")).toBe(false);
+  await expect(submitBtn).toBeDisabled();
+
+  // 2. 이미 사용 중인 이메일: 빨간색 에러 메시지 표시, 가입하기 비활성화 유지
+  await emailInput.fill("taken@example.com");
+  await checkBtn.click();
+  await expect(page.getByText("이미 사용 중인 이메일입니다.")).toBeVisible();
+  await expect(submitBtn).toBeDisabled();
+
+  // 3. 사용 가능한 이메일: 초록색 안내 문구 표시, 가입하기 활성화
+  await emailInput.fill("new@example.com");
+  await checkBtn.click();
+  await expect(page.getByText("사용 가능한 이메일입니다.")).toBeVisible();
+  await expect(submitBtn).toBeEnabled();
+
+  // 4. 이메일 수정 시 기존 통과 상태 초기화 -> 가입하기 비활성화
+  await emailInput.fill("race@example.com");
+  await expect(submitBtn).toBeDisabled();
+
+  // 5. 사전 검증 통과 후 최종 POST /auth/signup에서 409 발생 시 이메일 하단 에러 표시
+  await checkBtn.click();
+  await expect(page.getByText("사용 가능한 이메일입니다.")).toBeVisible();
+  await expect(submitBtn).toBeEnabled();
+
+  await page.getByLabel("실명").fill("홍길동");
+  await page.getByLabel("닉네임").fill("길동이");
+  await page.getByLabel("연락처").fill("010-1234-5678");
+  await page.getByLabel("생년월일").fill("1995-05-05");
+  await page.getByLabel("비밀번호 (8자 이상)").fill("password123");
+  await page.getByLabel("비밀번호 확인").fill("password123");
+
+  await submitBtn.click();
+  await expect(page.getByText("이미 사용 중인 이메일입니다.")).toBeVisible();
+  await expect(submitBtn).toBeDisabled();
 });

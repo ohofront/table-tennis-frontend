@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -9,12 +9,13 @@ import { loginSchema, profileSchema, signupSchema } from "@/lib/schemas";
 import { Field, MutationError, applyErrors } from "@/components/common/Forms";
 import { QueryState } from "@/components/common/QueryState";
 import { useApi, useList, useWrite } from "@/hooks/useApi";
+import { useDebounce } from "@/hooks/useDebounce";
 import { processLoginResponse, type LoginResult } from "@/lib/auth";
 import { useAuth } from "@/store/auth";
 import type { Match, Player, Tournament } from "@/lib/types";
 import { safeNext, date, names } from "@/lib/format";
 import { useQueryClient } from "@tanstack/react-query";
-import { api, json } from "@/lib/api";
+import { ApiError, api, json, queryString } from "@/lib/api";
 export function Login() {
   const router = useRouter();
   const client = useQueryClient();
@@ -106,15 +107,155 @@ const fields = [
   { name: "birthDate", label: "생년월일", type: "date" },
   { name: "club", label: "소속 클럽 (선택)", type: "text" },
 ] as const;
+type EmailCheckResponse = {
+  available: boolean;
+  message?: string;
+};
+type EmailCheckState =
+  | { status: "idle"; email: string; message?: string }
+  | { status: "checking"; email: string; message?: string }
+  | { status: "available"; email: string; message: string }
+  | { status: "unavailable"; email: string; message: string }
+  | { status: "error"; email: string; message: string };
+
 export function Signup({ admin = false }: { admin?: boolean }) {
   const router = useRouter();
   const client = useQueryClient();
+  const emailId = useId();
   const [isPending, setIsPending] = useState(false);
   const [submitError, setSubmitError] = useState<Error | null>(null);
+  const [emailCheck, setEmailCheck] = useState<EmailCheckState>({
+    status: "idle",
+    email: "",
+  });
+  const checkReqIdRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
   const form = useForm<z.infer<typeof signupSchema>>({
     resolver: zodResolver(signupSchema),
     defaultValues: { gender: "M", club: "" },
   });
+
+  const watchedEmail = form.watch("email") ?? "";
+  const trimmedEmail = watchedEmail.trim();
+  const debouncedEmail = useDebounce(trimmedEmail, 400);
+  const isEmailVerified =
+    emailCheck.status === "available" && emailCheck.email === trimmedEmail;
+
+  const verifyEmail = useCallback(
+    async (rawEmail: string, options: { showEmptyError?: boolean } = {}) => {
+      const target = rawEmail.trim();
+      if (!target) {
+        if (options.showEmptyError) {
+          form.setError("email", {
+            type: "manual",
+            message: "이메일을 확인해주세요.",
+          });
+        }
+        return;
+      }
+
+      const parsed = profileSchema.shape.email.safeParse(target);
+      if (!parsed.success) {
+        abortRef.current?.abort();
+        checkReqIdRef.current += 1;
+        setEmailCheck((prev) =>
+          prev.status === "idle" && prev.email === ""
+            ? prev
+            : { status: "idle", email: "" },
+        );
+        form.setError("email", {
+          type: "manual",
+          message: parsed.error.issues[0]?.message ?? "이메일을 확인해주세요.",
+        });
+        return;
+      }
+
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+      const reqId = ++checkReqIdRef.current;
+
+      setEmailCheck({ status: "checking", email: target });
+      form.clearErrors("email");
+
+      try {
+        const res = await api<EmailCheckResponse>(
+          `/auth/check-email${queryString({ email: target })}`,
+          { signal: controller.signal },
+        );
+        if (reqId !== checkReqIdRef.current) return;
+
+        if (res?.available) {
+          form.clearErrors("email");
+          setEmailCheck({
+            status: "available",
+            email: target,
+            message: res.message || "사용 가능한 이메일입니다.",
+          });
+        } else {
+          const msg = res?.message || "이미 사용 중인 이메일입니다.";
+          setEmailCheck({
+            status: "unavailable",
+            email: target,
+            message: msg,
+          });
+          form.setError("email", { type: "manual", message: msg });
+        }
+      } catch (err) {
+        if (
+          (err as Error)?.name === "AbortError" ||
+          reqId !== checkReqIdRef.current
+        ) {
+          return;
+        }
+        const msg =
+          err instanceof ApiError
+            ? err.message
+            : "이메일 중복 확인 중 오류가 발생했습니다.";
+        setEmailCheck({ status: "error", email: target, message: msg });
+        form.setError("email", { type: "server", message: msg });
+      }
+    },
+    [form],
+  );
+
+  useEffect(() => {
+    if (!debouncedEmail) return;
+    if (
+      emailCheck.email === debouncedEmail &&
+      emailCheck.status !== "idle"
+    ) {
+      return;
+    }
+    void verifyEmail(debouncedEmail);
+  }, [debouncedEmail, emailCheck.email, emailCheck.status, verifyEmail]);
+
+  useEffect(() => () => abortRef.current?.abort(), []);
+
+  const emailRegister = form.register("email", {
+    onChange: (e) => {
+      const nextVal = String(e.target.value ?? "").trim();
+      if (emailCheck.email !== nextVal) {
+        abortRef.current?.abort();
+        checkReqIdRef.current += 1;
+        setEmailCheck((prev) =>
+          prev.status === "idle" && prev.email === ""
+            ? prev
+            : { status: "idle", email: "" },
+        );
+        form.clearErrors("email");
+      }
+    },
+    onBlur: (e) => {
+      const val = String(e.target.value ?? "").trim();
+      if (!val) return;
+      if (emailCheck.email === val && emailCheck.status !== "idle") return;
+      void verifyEmail(val);
+    },
+  });
+
+  const emailError = form.formState.errors.email?.message;
+
   return (
     <div className="auth-wrap wide-auth">
       <p className="eyebrow">JOIN THE GAME</p>
@@ -123,12 +264,19 @@ export function Signup({ admin = false }: { admin?: boolean }) {
       <form
         className="panel form-panel"
         onSubmit={form.handleSubmit(async (values) => {
+          if (!isEmailVerified) {
+            form.setError("email", {
+              type: "manual",
+              message: "이메일 중복 확인을 완료해주세요.",
+            });
+            return;
+          }
           setIsPending(true);
           setSubmitError(null);
           try {
             // 1단계: 백엔드 Signup DTO 필수 4개 필드만 전송
             const signupBody = {
-              email: values.email,
+              email: values.email.trim(),
               password: values.password,
               userName: values.nickname,
               realName: values.name,
@@ -162,7 +310,7 @@ export function Signup({ admin = false }: { admin?: boolean }) {
                 const loginRes = await api<LoginResult>(
                   "/auth/login",
                   json("POST", {
-                    email: values.email,
+                    email: values.email.trim(),
                     password: values.password,
                   }),
                 );
@@ -202,23 +350,84 @@ export function Signup({ admin = false }: { admin?: boolean }) {
               }
             }
           } catch (e) {
-            setSubmitError(e as Error);
-            applyErrors(e, form.setError);
+            if (e instanceof ApiError && e.status === 409) {
+              const conflictMsg = e.message || "이미 사용 중인 이메일입니다.";
+              setEmailCheck({
+                status: "unavailable",
+                email: values.email.trim(),
+                message: conflictMsg,
+              });
+              form.setError("email", {
+                type: "server",
+                message: conflictMsg,
+              });
+              setSubmitError(null);
+            } else {
+              setSubmitError(e as Error);
+              applyErrors(e, form.setError);
+            }
           } finally {
             setIsPending(false);
           }
         })}
       >
         <div className="form-grid">
-          {fields.map((field) => (
-            <Field
-              key={field.name}
-              label={field.label}
-              error={form.formState.errors[field.name]?.message}
-            >
-              <input type={field.type} {...form.register(field.name)} />
-            </Field>
-          ))}
+          {fields.map((field) =>
+            field.name === "email" ? (
+              <div className="field" key={field.name}>
+                <label htmlFor={emailId}>{field.label}</label>
+                <div className="input-action-row">
+                  <input
+                    id={emailId}
+                    type="email"
+                    autoComplete="email"
+                    aria-invalid={Boolean(emailError)}
+                    aria-describedby={
+                      emailError
+                        ? `${emailId}-error`
+                        : isEmailVerified
+                          ? `${emailId}-status`
+                          : undefined
+                    }
+                    {...emailRegister}
+                  />
+                  <button
+                    type="button"
+                    className="button secondary"
+                    disabled={emailCheck.status === "checking"}
+                    onClick={() =>
+                      void verifyEmail(form.getValues("email") ?? "", {
+                        showEmptyError: true,
+                      })
+                    }
+                  >
+                    {emailCheck.status === "checking" ? "확인 중…" : "중복 확인"}
+                  </button>
+                </div>
+                {emailError ? (
+                  <p id={`${emailId}-error`} className="field-error" role="alert">
+                    {emailError}
+                  </p>
+                ) : isEmailVerified ? (
+                  <p id={`${emailId}-status`} className="field-success" role="status">
+                    {emailCheck.message}
+                  </p>
+                ) : emailCheck.status === "checking" ? (
+                  <p className="field-hint" role="status">
+                    이메일 중복을 확인하고 있습니다…
+                  </p>
+                ) : null}
+              </div>
+            ) : (
+              <Field
+                key={field.name}
+                label={field.label}
+                error={form.formState.errors[field.name]?.message}
+              >
+                <input type={field.type} {...form.register(field.name)} />
+              </Field>
+            ),
+          )}
           <Field label="성별">
             <select {...form.register("gender")}>
               <option value="M">남성</option>
@@ -247,7 +456,10 @@ export function Signup({ admin = false }: { admin?: boolean }) {
           </Field>
         </div>
         <MutationError error={submitError} />
-        <button className="button full" disabled={isPending}>
+        <button
+          className="button full"
+          disabled={isPending || !isEmailVerified}
+        >
           {isPending ? "등록 중…" : admin ? "선수 등록" : "가입하기"}
         </button>
       </form>
