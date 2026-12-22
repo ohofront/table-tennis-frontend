@@ -1,6 +1,18 @@
 export type Role = "USER" | "ADMIN";
-export type Status = "SCHEDULED" | "IN_PROGRESS" | "COMPLETED" | "CANCELLED";
+export type Status =
+  | "SCHEDULED"
+  | "CALLED"
+  | "IN_PROGRESS"
+  | "COMPLETED"
+  | "CANCELLED"
+  | "WALKOVER";
 export type MatchFormat = "SINGLES" | "DOUBLES" | "TEAM";
+export type CompetitionType =
+  | "ROUND_ROBIN"
+  | "SINGLE_ELIMINATION"
+  | "DOUBLE_ELIMINATION"
+  | "GROUP_STAGE";
+export type WalkoverReason = "WO" | "RET" | "DSQ";
 export interface Player {
   userId: string;
   name: string;
@@ -224,4 +236,74 @@ export interface ScheduleRequest {
   scheduleDate: string;
   startTime: string;
   location?: string;
+}
+
+export interface TournamentRules {
+  bestOf: 3 | 5 | 7;
+  targetScore: number;
+  deuceEnabled: boolean;
+  timeoutCount: number;
+  winPoints: number;
+  lossPoints: number;
+  walkoverLossPoints: number;
+  forfeitLossPoints: number;
+  tieBreakOrder: string[];
+  includeWalkoverInStats: boolean;
+  courtCount: number;
+  allowPublicResults: boolean;
+}
+
+export interface GroupRankingRow {
+  rank: number;
+  userId: string;
+  name: string;
+  club?: string;
+  wins: number;
+  losses: number;
+  points: number;
+  setsWon: number;
+  setsLost: number;
+  setDiff: number;
+  pointsWon: number;
+  pointsLost: number;
+  pointDiff: number;
+  qualified?: boolean;
+  tieBreakReason?: string;
+}
+
+export interface GroupRankingResponse {
+  groupId: string;
+  groupName?: string;
+  finalized?: boolean;
+  tieBreakNote?: string;
+  completedMatches?: number;
+  totalMatches?: number;
+  rankings: GroupRankingRow[];
+}
+
+export interface FinalReportEntry {
+  rank: number;
+  userId?: string;
+  name: string;
+  club?: string;
+  resultLabel?: string;
+  wins: number;
+  losses: number;
+  setsWon?: number;
+  setsLost?: number;
+  setDiff: number;
+}
+
+export interface FinalReport {
+  finalized?: boolean;
+  champion?: FinalReportEntry | null;
+  runnerUp?: FinalReportEntry | null;
+  thirdPlace?: FinalReportEntry[];
+  totalMatches: number;
+  completedMatches: number;
+  cancelledMatches: number;
+  averageDurationSeconds?: number;
+  mostWins?: { name: string; wins: number } | null;
+  mostSets?: { name: string; sets: number } | null;
+  standings: FinalReportEntry[];
 }

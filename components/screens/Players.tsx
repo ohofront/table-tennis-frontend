@@ -163,23 +163,162 @@ export function Players() {
     </>
   );
 }
+import { useRouter } from "next/navigation";
+import { downloadCsv } from "@/lib/export";
+import type { MatchSet } from "@/lib/types";
+import { SetScoreGrid } from "@/components/match/SetScoreGrid";
+import { Download, Eye } from "lucide-react";
+
+function MatchDetailReadOnlyModal({
+  match,
+  onClose,
+}: {
+  match: Match;
+  onClose: () => void;
+}) {
+  const setsQuery = useList<MatchSet>(`/matches/${match.matchId}/sets`);
+  const normalizedSets = (setsQuery.data ?? []).map((raw) => {
+    const r = raw as unknown as Record<string, unknown>;
+    return {
+      setNumber: Number(r.setNumber ?? 0),
+      a: String(r.sideAPoint ?? r.sideAScore ?? 0),
+      b: String(r.sideBPoint ?? r.sideBScore ?? 0),
+    };
+  });
+
+  return (
+    <Modal titleId="readonly-match-modal" onClose={onClose}>
+      <div className="space-y-4">
+        <div className="flex items-center justify-between">
+          <h2 id="readonly-match-modal" className="text-lg font-bold">
+            경기 결과 상세 (SCR-010 읽기 전용)
+          </h2>
+          <StatusBadge status={match.status} />
+        </div>
+        <div className="rounded-lg border border-stone-200 bg-stone-50 p-3 text-sm flex flex-wrap justify-between gap-2">
+          <span>
+            <strong>M-{String(match.matchId).padStart(2, "0")}</strong> ·{" "}
+            {match.matchRound} ·{" "}
+            {match.courtNumber ? `${match.courtNumber}탁` : match.venue || "-"}
+          </span>
+          <span className="font-bold">
+            {names(match.sideA)} {match.sideAWins} : {match.sideBWins}{" "}
+            {names(match.sideB)}
+          </span>
+        </div>
+        <QueryState
+          pending={setsQuery.isPending}
+          error={setsQuery.error}
+          empty={!normalizedSets.length}
+          retry={() => setsQuery.refetch()}
+        >
+          <SetScoreGrid
+            rows={normalizedSets
+              .sort((a, b) => a.setNumber - b.setNumber)
+              .map(({ a, b }) => ({ a, b }))}
+            sideA={names(match.sideA)}
+            sideB={names(match.sideB)}
+            readOnly
+          />
+        </QueryState>
+        <div className="actions">
+          <Link className="button secondary small" href={`/matches/${match.matchId}`}>
+            전체 페이지로 보기
+          </Link>
+          <button type="button" className="button small" onClick={onClose}>
+            닫기
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
 export function PlayerDetail({ userId }: { userId: string }) {
+  const router = useRouter();
   const player = useApi<Player>(`/users/${userId}`);
+  const allUsers = useList<Player>("/users");
   const stats = useApi<PlayerStats>(`/players/${userId}/stats`);
   const matches = useList<Match>(`/players/${userId}/matches`);
+  const [selectedMatch, setSelectedMatch] = useState<Match | null>(null);
   const playerData = player.data ? normalizePlayer(player.data) : null;
+  const userList = (allUsers.data ?? []).map(normalizePlayer);
+
+  // 득세트 / 실세트 / 세트득실 누적 계산 (SCR-013)
+  let setsWon = 0;
+  let setsLost = 0;
+  const matchRows = (matches.data ?? []).map((m) => {
+    const isSideA = (m.sideA ?? []).some((p) => String(p.userId) === String(userId));
+    const mySets = isSideA ? m.sideAWins : m.sideBWins;
+    const oppSets = isSideA ? m.sideBWins : m.sideAWins;
+    const opponent = isSideA ? names(m.sideB) : names(m.sideA);
+    if (m.status === "COMPLETED") {
+      setsWon += mySets;
+      setsLost += oppSets;
+    }
+    const won =
+      m.status === "COMPLETED" &&
+      ((isSideA && (m.winnerSide === "A" || m.sideAWins > m.sideBWins)) ||
+        (!isSideA && (m.winnerSide === "B" || m.sideBWins > m.sideAWins)));
+    return {
+      match: m,
+      opponent,
+      resultLabel: m.status !== "COMPLETED" ? "예정" : won ? "승" : "패",
+      scoreLabel: `${mySets}:${oppSets}`,
+    };
+  });
+  const setDiff = setsWon - setsLost;
+
+  function handleExportHistory() {
+    downloadCsv(
+      `${playerData?.name || "선수"}_경기이력.csv`,
+      ["일시", "구분", "상대", "결과", "세트스코어"],
+      matchRows.map((r) => [
+        date(r.match.scheduledAt),
+        r.match.matchRound,
+        r.opponent,
+        r.resultLabel,
+        r.scoreLabel,
+      ]),
+    );
+  }
+
   return (
     <>
       <div className="page-heading">
         <div>
-          <p className="eyebrow">PLAYER PROFILE</p>
-          <h1>선수 프로필</h1>
+          <p className="eyebrow">PLAYER HISTORY (SCR-013)</p>
+          <h1>개인 / 팀 경기이력</h1>
+          <p>참가자별 경기 이력과 누적 성적을 조회합니다.</p>
         </div>
-        <AdminOnly>
-          <Link className="button secondary" href={`/players/${userId}/edit`}>
-            프로필 수정
-          </Link>
-        </AdminOnly>
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            aria-label="선수 전환"
+            value={userId}
+            onChange={(e) => {
+              if (e.target.value) router.push(`/players/${e.target.value}`);
+            }}
+          >
+            {userList.map((u) => (
+              <option key={u.userId} value={u.userId}>
+                {u.name} ({u.club || "무소속"})
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            className="button secondary small"
+            onClick={handleExportHistory}
+          >
+            <Download size={14} />
+            엑셀 저장
+          </button>
+          <AdminOnly>
+            <Link className="button secondary small" href={`/players/${userId}/edit`}>
+              프로필 수정
+            </Link>
+          </AdminOnly>
+        </div>
       </div>
       <QueryState
         pending={player.isPending}
@@ -213,19 +352,25 @@ export function PlayerDetail({ userId }: { userId: string }) {
       >
         {stats.data && (
           <>
-            <div className="metric-grid">
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 mb-5">
               {[
                 { label: "총 경기", value: stats.data.totalMatches },
-                { label: "승률", value: `${stats.data.winRate}%` },
+                { label: "승", value: stats.data.wins },
                 {
-                  label: "승 / 패",
-                  value: `${stats.data.wins} / ${
+                  label: "패",
+                  value:
                     stats.data.losses ??
                     Math.max(
                       0,
                       (stats.data.totalMatches ?? 0) - (stats.data.wins ?? 0),
-                    )
-                  }`,
+                    ),
+                },
+                { label: "승률", value: `${stats.data.winRate}%` },
+                { label: "득세트", value: setsWon },
+                { label: "실세트", value: setsLost },
+                {
+                  label: "세트득실",
+                  value: setDiff > 0 ? `+${setDiff}` : setDiff,
                 },
               ].map((s) => (
                 <div className="metric" key={s.label}>
@@ -242,29 +387,70 @@ export function PlayerDetail({ userId }: { userId: string }) {
       </QueryState>
       <section className="panel">
         <div className="panel-heading">
-          <h2>최근 경기</h2>
+          <h2>경기 이력 ({matchRows.length}경기)</h2>
         </div>
         <QueryState
           pending={matches.isPending}
           error={matches.error}
-          empty={!matches.data?.length}
+          empty={!matchRows.length}
           retry={() => matches.refetch()}
         >
-          {matches.data?.map((m) => (
-            <Link
-              href={`/matches/${m.matchId}`}
-              key={m.matchId}
-              className="match-row"
-            >
-              <span>{date(m.scheduledAt)}</span>
-              <strong>
-                {names(m.sideA)} {m.sideAWins} : {m.sideBWins} {names(m.sideB)}
-              </strong>
-              <StatusBadge status={m.status} />
-            </Link>
-          ))}
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>일시</th>
+                  <th>구분</th>
+                  <th>상대</th>
+                  <th>결과</th>
+                  <th>세트스코어</th>
+                  <th>상세</th>
+                </tr>
+              </thead>
+              <tbody>
+                {matchRows.map(({ match, opponent, resultLabel, scoreLabel }) => (
+                  <tr key={match.matchId}>
+                    <td>{date(match.scheduledAt)}</td>
+                    <td>{match.matchRound}</td>
+                    <td className="font-semibold">{opponent}</td>
+                    <td>
+                      <span
+                        className={`badge ${
+                          resultLabel === "승"
+                            ? "status-IN_PROGRESS"
+                            : resultLabel === "패"
+                              ? "status-CANCELLED"
+                              : "status-SCHEDULED"
+                        }`}
+                      >
+                        {resultLabel}
+                      </span>
+                    </td>
+                    <td className="font-mono font-semibold">{scoreLabel}</td>
+                    <td>
+                      <button
+                        type="button"
+                        className="button secondary small"
+                        onClick={() => setSelectedMatch(match)}
+                      >
+                        <Eye size={13} />
+                        보기
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </QueryState>
       </section>
+
+      {selectedMatch && (
+        <MatchDetailReadOnlyModal
+          match={selectedMatch}
+          onClose={() => setSelectedMatch(null)}
+        />
+      )}
     </>
   );
 }

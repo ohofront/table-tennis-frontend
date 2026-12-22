@@ -1558,3 +1558,29 @@ td small {
     scroll-behavior: auto !important;
   }
 }
+.status-CALLED {
+  background: #fef3c7;
+  color: #92400e;
+}
+.status-WALKOVER {
+  background: #fee2e2;
+  color: #991b1b;
+}
+@media print {
+  .sidebar,
+  .topbar,
+  footer,
+  .actions,
+  button,
+  nav[aria-label="대회 운영 단계 메뉴"] {
+    display: none !important;
+  }
+  .main-shell {
+    margin-left: 0 !important;
+  }
+  .panel {
+    box-shadow: none !important;
+    border: 1px solid #d6d3d1 !important;
+    break-inside: avoid;
+  }
+}

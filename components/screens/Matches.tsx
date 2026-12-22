@@ -322,6 +322,7 @@ export function MatchSets({ matchId }: { matchId: string }) {
 function ScoreEditor({ match, sets }: { match: Match; sets: MatchSet[] }) {
   const router = useRouter();
   const bestOf = match.bestOf || 5;
+  const targetWins = Math.floor(bestOf / 2) + 1;
   const [rows, setRows] = useState<ScoreRow[]>(
     Array.from({ length: bestOf }, (_, i) => ({
       a: sets.find((s) => s.setNumber === i + 1)?.sideAScore.toString() ?? "",
@@ -333,9 +334,15 @@ function ScoreEditor({ match, sets }: { match: Match; sets: MatchSet[] }) {
       ? new Date(match.durationSeconds * 1000).toISOString().slice(11, 19)
       : "",
   );
+  const [walkoverReason, setWalkoverReason] = useState<"" | "WO" | "RET" | "DSQ">("");
+  const [walkoverWinner, setWalkoverWinner] = useState<"SIDE_A" | "SIDE_B">("SIDE_A");
+  const [notes, setNotes] = useState(match.notes || "");
+  const [editReason, setEditReason] = useState("");
   const [validation, setValidation] = useState("");
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState<Match | null>(null);
+  const isAlreadyCompleted = match.status === "COMPLETED";
+
   const filled = rows.flatMap((row, i) =>
     row.a !== "" && row.b !== ""
       ? [
@@ -352,10 +359,92 @@ function ScoreEditor({ match, sets }: { match: Match; sets: MatchSet[] }) {
   const finalize = useWrite<Match, unknown>(
     `/matches/${match.matchId}/finalize`,
   );
+  const walkover = useWrite<Match, { winnerSide: "SIDE_A" | "SIDE_B"; reason: "WO" | "RET" | "DSQ" }>(
+    `/matches/${match.matchId}/walkover`,
+  );
   const client = useQueryClient();
-  async function save() {
+
+  // 목표 세트승수 도달 시점 계산 (이후 세트 입력 비활성화용)
+  let runningA = 0;
+  let runningB = 0;
+  const rowStates = rows.map((row) => {
+    const decidedBefore = runningA >= targetWins || runningB >= targetWins;
+    if (decidedBefore) {
+      return {
+        disabled: true,
+        winnerLabel: "-",
+        statusLabel: "미사용",
+        statusTone: "muted" as const,
+      };
+    }
+    if (row.a === "" && row.b === "") {
+      return {
+        disabled: false,
+        winnerLabel: "-",
+        statusLabel: "입력 대기",
+        statusTone: "muted" as const,
+      };
+    }
+    if (row.a === "" || row.b === "") {
+      return {
+        disabled: false,
+        winnerLabel: "-",
+        statusLabel: "양쪽 점수 입력 필요",
+        statusTone: "error" as const,
+      };
+    }
+    const a = Number(row.a);
+    const b = Number(row.b);
+    const high = Math.max(a, b);
+    const low = Math.min(a, b);
+    const valid =
+      Number.isInteger(a) &&
+      Number.isInteger(b) &&
+      a >= 0 &&
+      b >= 0 &&
+      ((high === 11 && low <= 9) || (high > 11 && high - low === 2));
+    if (!valid) {
+      return {
+        disabled: false,
+        winnerLabel: "-",
+        statusLabel: "듀스/점수 규칙 위반",
+        statusTone: "error" as const,
+      };
+    }
+    const w = a > b ? "A" : "B";
+    if (w === "A") runningA++;
+    else runningB++;
+    return {
+      disabled: false,
+      winnerLabel: w === "A" ? names(match.sideA) : names(match.sideB),
+      statusLabel: "정상",
+      statusTone: "ok" as const,
+    };
+  });
+
+  async function save(andFinalize = false) {
     setValidation("");
-    if (rows.some((r) => (r.a === "") !== (r.b === "")))
+    if (isAlreadyCompleted && !editReason.trim()) {
+      return setValidation("완료된 경기 결과를 수정하려면 변경 사유를 입력해주세요.");
+    }
+    // 기권/몰수 처리 경로
+    if (walkoverReason) {
+      setBusy(true);
+      try {
+        await walkover.mutateAsync({
+          winnerSide: walkoverWinner,
+          reason: walkoverReason,
+        });
+        router.push(`/matches/${match.matchId}`);
+      } catch (e) {
+        setValidation((e as Error).message || "기권/몰수 처리에 실패했습니다.");
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
+    if (rows.some((r, idx) => !rowStates[idx].disabled && (r.a === "") !== (r.b === "")))
       return setValidation("한 세트의 두 점수를 모두 입력해주세요.");
     if (!filled.length) return setValidation("한 세트 이상 입력해주세요.");
     if (score.errors.length) return setValidation(score.errors.join(" "));
@@ -377,6 +466,11 @@ function ScoreEditor({ match, sets }: { match: Match; sets: MatchSet[] }) {
           sets: setsPayload,
         });
         setSaved(result);
+        if (andFinalize && result.status !== "COMPLETED") {
+          await finalize.mutateAsync(undefined);
+          router.push(`/matches/${match.matchId}`);
+          return;
+        }
         if (result.status === "COMPLETED")
           router.push(`/matches/${match.matchId}`);
       } else {
@@ -411,6 +505,12 @@ function ScoreEditor({ match, sets }: { match: Match; sets: MatchSet[] }) {
             `/matches/${match.matchId}/sets`,
             json("POST", { sets: added }),
           );
+        if (andFinalize) {
+          await finalize.mutateAsync(undefined);
+          await client.invalidateQueries();
+          router.push(`/matches/${match.matchId}`);
+          return;
+        }
         setSaved(await api<Match>(`/matches/${match.matchId}`));
         await client.invalidateQueries();
       }
@@ -420,91 +520,255 @@ function ScoreEditor({ match, sets }: { match: Match; sets: MatchSet[] }) {
       setBusy(false);
     }
   }
+
   return (
-    <section className="panel form-panel">
-      <div className="row-between">
-        <h2>
-          {names(match.sideA)} <span className="muted">vs</span>{" "}
-          {names(match.sideB)}
-        </h2>
-        <span className="badge">
-          {bestOf}전 {Math.floor(bestOf / 2) + 1}선승
-        </span>
-      </div>
-      <SetScoreGrid
-        rows={rows}
-        onChange={(r) => {
-          setRows(r);
-          setSaved(null);
-        }}
-        sideA={names(match.sideA)}
-        sideB={names(match.sideB)}
-      />
-      <div className="score-summary" aria-live="polite">
-        <strong>
-          {score.sideAWins} : {score.sideBWins}
-        </strong>
-        <span>
-          {score.winnerSide && !score.errors.length
-            ? `예상 승자: ${names(score.winnerSide === "A" ? match.sideA : match.sideB)}`
-            : "경기 진행 중 · 승자 미확정"}
-          <small>저장 시 서버 결과로 최종 확인합니다.</small>
-        </span>
-      </div>
-      <Field label="총 경기 시간 (선택, HH:MM:SS)">
-        <input
-          placeholder="00:35:20"
-          value={duration}
-          disabled={sets.length > 0}
-          onChange={(e) => setDuration(e.target.value)}
-        />
-      </Field>
-      {validation && (
-        <p className="alert" role="alert">
-          {validation}
-        </p>
+    <div className="space-y-4">
+      {/* SCR-010 경기 정보 요약 테이블 */}
+      <section className="panel">
+        <div className="panel-heading">
+          <h2>경기 정보</h2>
+          <span className="badge">SCR-010 · {bestOf}전 {targetWins}선승</span>
+        </div>
+        <div className="table-wrap">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>경기번호</th>
+                <th>구분</th>
+                <th>탁</th>
+                <th>선수 1</th>
+                <th>선수 2</th>
+                <th>상태</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td className="font-mono font-semibold">
+                  M-{String(match.matchId).padStart(2, "0")}
+                </td>
+                <td>{match.matchRound}</td>
+                <td>{match.courtNumber ? `${match.courtNumber}탁` : "-"}</td>
+                <td className="font-semibold">{names(match.sideA)}</td>
+                <td className="font-semibold">{names(match.sideB)}</td>
+                <td>
+                  <StatusBadge status={match.status} />
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {isAlreadyCompleted && (
+        <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+          <strong>완료 경기 수정 안내:</strong> 이미 완료된 경기의 결과를 수정하면
+          조별 순위와 토너먼트 후속 대진에 영향을 줄 수 있습니다. 수정 사유를 반드시 입력해주세요.
+        </div>
       )}
-      <MutationError error={finalize.error} />
-      {saved && (
-        <p className="info" role="status">
-          서버에 저장되었습니다. 상태: {saved.status} · 승자:{" "}
-          {saved.winnerSide
-            ? names(saved.winnerSide === "A" ? match.sideA : match.sideB)
-            : "미확정"}
-        </p>
-      )}
-      <div className="actions">
-        <Link className="button secondary" href={`/matches/${match.matchId}`}>
-          경기 상세
-        </Link>
-        <button
-          className="button"
-          disabled={busy || finalize.isPending}
-          onClick={save}
-        >
-          {busy ? "저장 중…" : "점수 저장"}
-        </button>
-        {saved &&
-          saved.status !== "COMPLETED" &&
-          score.winnerSide &&
-          !score.errors.length && (
-            <button
-              className="button"
-              disabled={finalize.isPending}
-              onClick={async () => {
-                try {
-                  await finalize.mutateAsync(undefined);
-                  router.push(`/matches/${match.matchId}`);
-                } catch {
-                  /* mutation error rendered */
-                }
-              }}
+
+      {/* SCR-010 세트 점수 입력 테이블 */}
+      <section className="panel form-panel">
+        <div className="panel-heading">
+          <h2>세트 점수 입력</h2>
+          <span className="text-xs text-stone-500">
+            목표 세트승수({targetWins}승) 도달 시 이후 세트는 자동 비활성화됩니다.
+          </span>
+        </div>
+
+        <div className="table-wrap">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>세트</th>
+                <th>{names(match.sideA)}</th>
+                <th>{names(match.sideB)}</th>
+                <th>세트 승자</th>
+                <th>검증</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row, idx) => {
+                const st = rowStates[idx];
+                return (
+                  <tr
+                    key={idx}
+                    className={st.disabled ? "bg-stone-50 text-stone-400" : ""}
+                  >
+                    <td className="font-semibold">{idx + 1}세트</td>
+                    <td>
+                      <input
+                        type="number"
+                        min={0}
+                        max={99}
+                        inputMode="numeric"
+                        aria-label={`${idx + 1}세트 ${names(match.sideA)} 점수`}
+                        disabled={st.disabled || Boolean(walkoverReason)}
+                        value={st.disabled ? "" : row.a}
+                        className="w-24 text-center text-base font-bold py-2"
+                        onChange={(e) => {
+                          const next = [...rows];
+                          next[idx] = { ...next[idx], a: e.target.value };
+                          setRows(next);
+                          setSaved(null);
+                        }}
+                      />
+                    </td>
+                    <td>
+                      <input
+                        type="number"
+                        min={0}
+                        max={99}
+                        inputMode="numeric"
+                        aria-label={`${idx + 1}세트 ${names(match.sideB)} 점수`}
+                        disabled={st.disabled || Boolean(walkoverReason)}
+                        value={st.disabled ? "" : row.b}
+                        className="w-24 text-center text-base font-bold py-2"
+                        onChange={(e) => {
+                          const next = [...rows];
+                          next[idx] = { ...next[idx], b: e.target.value };
+                          setRows(next);
+                          setSaved(null);
+                        }}
+                      />
+                    </td>
+                    <td className="font-semibold">{st.winnerLabel}</td>
+                    <td>
+                      <span
+                        className={
+                          st.statusTone === "ok"
+                            ? "text-emerald-700 font-semibold text-xs"
+                            : st.statusTone === "error"
+                              ? "text-rose-600 font-semibold text-xs"
+                              : "text-stone-400 text-xs"
+                        }
+                      >
+                        {st.statusLabel}
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+
+        {/* 자동 판정 / 예외 처리 */}
+        <div className="score-summary mt-4" aria-live="polite">
+          <strong>
+            {walkoverReason
+              ? walkoverReason
+              : `${score.sideAWins} : ${score.sideBWins}`}
+          </strong>
+          <span>
+            {walkoverReason
+              ? `예외 판정 승자: ${names(walkoverWinner === "SIDE_A" ? match.sideA : match.sideB)} (${walkoverReason})`
+              : score.winnerSide && !score.errors.length
+                ? `자동 판정 승자: ${names(score.winnerSide === "A" ? match.sideA : match.sideB)}`
+                : "경기 진행 중 · 승자 미확정"}
+            <small>세트 승수 기준 자동 판정되며 확정 시 다음 단계에 반영됩니다.</small>
+          </span>
+        </div>
+
+        <div className="form-grid mt-4">
+          <Field label="기권 / 몰수 예외 처리">
+            <select
+              value={walkoverReason}
+              onChange={(e) =>
+                setWalkoverReason(e.target.value as "" | "WO" | "RET" | "DSQ")
+              }
             >
-              경기 확정
-            </button>
+              <option value="">없음 (정상 경기)</option>
+              <option value="WO">WO (불참 기권)</option>
+              <option value="RET">RET (경기 중 기권)</option>
+              <option value="DSQ">DSQ (실격 / 몰수)</option>
+            </select>
+          </Field>
+
+          {walkoverReason && (
+            <Field label="기권/몰수 승자 선택">
+              <select
+                value={walkoverWinner}
+                onChange={(e) =>
+                  setWalkoverWinner(e.target.value as "SIDE_A" | "SIDE_B")
+                }
+              >
+                <option value="SIDE_A">{names(match.sideA)} 승</option>
+                <option value="SIDE_B">{names(match.sideB)} 승</option>
+              </select>
+            </Field>
           )}
-      </div>
-    </section>
+
+          <Field label="총 경기 시간 (선택, HH:MM:SS)">
+            <input
+              placeholder="00:18:42"
+              value={duration}
+              disabled={sets.length > 0}
+              onChange={(e) => setDuration(e.target.value)}
+            />
+          </Field>
+
+          <Field label="비고 / 특이사항">
+            <input
+              placeholder="특이사항 입력"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+            />
+          </Field>
+        </div>
+
+        {isAlreadyCompleted && (
+          <Field label="결과 수정 사유 (필수)">
+            <input
+              placeholder="예: 3세트 점수 오기입 정정"
+              value={editReason}
+              onChange={(e) => setEditReason(e.target.value)}
+            />
+          </Field>
+        )}
+
+        {validation && (
+          <p className="alert" role="alert">
+            {validation}
+          </p>
+        )}
+        <MutationError error={finalize.error || walkover.error} />
+        {saved && (
+          <p className="info" role="status">
+            임시저장되었습니다. 상태: {saved.status} · 승자:{" "}
+            {saved.winnerSide
+              ? names(saved.winnerSide === "A" ? match.sideA : match.sideB)
+              : "미확정"}
+          </p>
+        )}
+
+        <div className="actions">
+          <Link className="button secondary" href={`/matches/${match.matchId}`}>
+            경기 상세
+          </Link>
+          <button
+            type="button"
+            className="button secondary"
+            disabled={busy || finalize.isPending || walkover.isPending || Boolean(walkoverReason)}
+            onClick={() => void save(false)}
+          >
+            {busy ? "저장 중…" : "임시저장"}
+          </button>
+          <button
+            type="button"
+            className="button"
+            disabled={
+              busy ||
+              finalize.isPending ||
+              walkover.isPending ||
+              (!walkoverReason && (!score.winnerSide || score.errors.length > 0))
+            }
+            onClick={() => void save(true)}
+          >
+            {walkoverReason ? "기권/몰수 확정" : "경기 완료"}
+          </button>
+        </div>
+      </section>
+    </div>
   );
 }
 import { useQueryClient } from "@tanstack/react-query";

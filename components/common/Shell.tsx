@@ -22,7 +22,7 @@ const navigation = [
   { href: "/players", label: "선수 관리", icon: Users },
   { href: "/teams", label: "팀 관리", icon: Shield },
   { href: "/rankings", label: "통계 · 랭킹", icon: Activity },
-  { href: "/tournaments", label: "대회", icon: Trophy },
+  { href: "/tournaments", label: "대회 운영", icon: Trophy },
   { href: "/notices", label: "공지사항", icon: Megaphone },
   { href: "/boards", label: "커뮤니티", icon: MessagesSquare },
 ];
