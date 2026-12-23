@@ -1,101 +1,59 @@
 "use client";
 import Link from "next/link";
-import { useMemo } from "react";
-import { useQueries } from "@tanstack/react-query";
 import { Users, Trophy, CheckCircle2, TrendingUp, Plus } from "lucide-react";
-import { useList } from "@/hooks/useApi";
-import { list } from "@/lib/api";
-import type { Match, Player } from "@/lib/types";
+import { useApi, useList } from "@/hooks/useApi";
 import { useActiveTournament } from "@/store/agot";
-import { normalizeAgotParticipant } from "@/lib/agotData";
+import {
+  eventTypeToCategoryLabel,
+  type MemberResponse,
+  type TournamentSummaryResponse,
+} from "@/lib/agotData";
 import { QueryState } from "@/components/common/QueryState";
 
 export function AgotDashboard() {
   const {
     tournamentsQuery,
     activeTournament,
-    competitions,
     selectCompetition,
-  } = useActiveTournament(true);
+  } = useActiveTournament(false);
 
-  const usersQuery = useList<Player>("/users");
-  const participantsPath = activeTournament
-    ? `/tournaments/${activeTournament.year}/${activeTournament.tournamentId}/participants`
+  const summaryPath = activeTournament
+    ? `/tournaments/${activeTournament.year}/${activeTournament.tournamentId}/summary`
     : "";
-  const participantsQuery = useList<Record<string, unknown>>(
-    participantsPath,
+  const summaryQuery = useApi<TournamentSummaryResponse>(
+    summaryPath,
     Boolean(activeTournament),
   );
 
-  const compMatchesQueries = useQueries({
-    queries: competitions.map((c) => ({
-      queryKey: [`/competitions/${c.competitionId}/matches`],
-      queryFn: ({ signal }: { signal?: AbortSignal }) =>
-        list<Match>(`/competitions/${c.competitionId}/matches`, signal),
-      enabled: Boolean(c.competitionId),
-    })),
-  });
-
-  const participants = useMemo(
-    () => (participantsQuery.data ?? []).map((p) => normalizeAgotParticipant(p)),
-    [participantsQuery.data],
+  // 대회가 아직 없을 때도 전체 회원 수를 표시하기 위한 보조 조회
+  const membersFallbackQuery = useList<MemberResponse>(
+    "/members?size=200",
+    !activeTournament,
   );
 
-  const compRows = useMemo(() => {
-    return competitions.map((c, idx) => {
-      const matches = compMatchesQueries[idx]?.data ?? [];
-      const nonBye = matches.filter(
-        (m) => String((m as unknown as Record<string, unknown>).isBye ?? "N") !== "Y",
-      );
-      const total = nonBye.length;
-      const completed = nonBye.filter((m) => m.status === "COMPLETED").length;
-      const rate = total > 0 ? Math.round((completed / total) * 100) : 0;
-      const assignedEntries = participants.filter(
-        (p) => !p.divisionField || p.divisionField === c.name,
-      ).length;
-      const statusLabel =
-        total > 0 && completed === total
-          ? "완료"
-          : completed > 0 || c.status === "IN_PROGRESS"
-            ? "진행"
-            : "준비";
-      return {
-        ...c,
-        entryCount: assignedEntries,
-        totalMatches: total,
-        completedMatches: completed,
-        progressRate: rate,
-        statusLabel,
-      };
-    });
-  }, [competitions, compMatchesQueries, participants]);
+  const summary = summaryQuery.data;
+  const memberCount =
+    summary?.memberCount ?? membersFallbackQuery.data?.length ?? 0;
+  const entryCount =
+    summary?.entryCount ?? activeTournament?.currentParticipants ?? 0;
+  const competitionCount =
+    summary?.competitionCount ?? activeTournament?.competitionCount ?? 0;
+  const totalMatches =
+    summary?.totalMatches ?? activeTournament?.totalMatches ?? 0;
+  const completedMatches =
+    summary?.completedMatches ?? activeTournament?.completedMatches ?? 0;
+  const progressRate =
+    summary?.progressRate != null
+      ? Math.round(summary.progressRate * 10) / 10
+      : activeTournament?.progressRate ?? 0;
 
-  const totals = useMemo(() => {
-    const sumTotal = compRows.reduce((acc, r) => acc + r.totalMatches, 0);
-    const sumCompleted = compRows.reduce((acc, r) => acc + r.completedMatches, 0);
-    const totalMatches = sumTotal || activeTournament?.totalMatches || 0;
-    const completedMatches =
-      sumTotal > 0 ? sumCompleted : activeTournament?.completedMatches || 0;
-    const progressRate =
-      totalMatches > 0 ? Math.round((completedMatches / totalMatches) * 100) : 0;
-    const drawsGenerated = compRows.filter((r) => r.totalMatches > 0).length;
-    return {
-      memberCount: usersQuery.data?.length ?? 0,
-      entryCount:
-        participants.length || activeTournament?.currentParticipants || 0,
-      competitionCount: competitions.length,
-      totalMatches,
-      completedMatches,
-      progressRate,
-      drawsGenerated,
-    };
-  }, [
-    compRows,
-    activeTournament,
-    usersQuery.data,
-    participants.length,
-    competitions.length,
-  ]);
+  const compRows = summary?.competitions ?? [];
+  const pipeline = summary?.pipeline ?? {
+    memberRegistered: memberCount,
+    entriesRegistered: entryCount,
+    drawsGenerated: compRows.filter((c) => c.totalMatches > 0).length,
+    resultsCompleted: completedMatches,
+  };
 
   return (
     <div>
@@ -112,9 +70,15 @@ export function AgotDashboard() {
       </div>
 
       <QueryState
-        pending={tournamentsQuery.isPending}
-        error={tournamentsQuery.error}
-        retry={() => tournamentsQuery.refetch()}
+        pending={
+          tournamentsQuery.isPending ||
+          (Boolean(activeTournament) && summaryQuery.isPending)
+        }
+        error={tournamentsQuery.error || summaryQuery.error}
+        retry={() => {
+          void tournamentsQuery.refetch();
+          if (activeTournament) void summaryQuery.refetch();
+        }}
       >
         {/* 현재 선택 대회 배너 */}
         <section className="agot-hero-banner">
@@ -122,12 +86,14 @@ export function AgotDashboard() {
             <>
               <div>
                 <div className="agot-hero-eyebrow">현재 선택 대회</div>
-                <h2>{activeTournament.name}</h2>
+                <h2>{summary?.tournamentName || activeTournament.name}</h2>
                 <div className="agot-hero-sub">
                   {[
-                    activeTournament.startDate,
-                    activeTournament.venue !== "-" ? activeTournament.venue : "",
-                    activeTournament.region,
+                    summary?.startDate || activeTournament.startDate,
+                    (summary?.location || activeTournament.venue) !== "-"
+                      ? summary?.location || activeTournament.venue
+                      : "",
+                    summary?.region || activeTournament.region,
                   ]
                     .filter(Boolean)
                     .join(" · ")}
@@ -169,7 +135,7 @@ export function AgotDashboard() {
                 <Users size={15} />
               </span>
             </div>
-            <div className="agot-stat-value">{totals.memberCount}명</div>
+            <div className="agot-stat-value">{memberCount}명</div>
             <div className="agot-stat-sub">전체 회원 및 선수</div>
           </div>
 
@@ -180,8 +146,8 @@ export function AgotDashboard() {
                 <Trophy size={15} />
               </span>
             </div>
-            <div className="agot-stat-value">{totals.entryCount}팀</div>
-            <div className="agot-stat-sub">{totals.competitionCount}개 종목</div>
+            <div className="agot-stat-value">{entryCount}팀</div>
+            <div className="agot-stat-sub">{competitionCount}개 종목</div>
           </div>
 
           <div className="agot-stat-card">
@@ -192,7 +158,7 @@ export function AgotDashboard() {
               </span>
             </div>
             <div className="agot-stat-value">
-              {totals.completedMatches} / {totals.totalMatches}
+              {completedMatches} / {totalMatches}
             </div>
             <div className="agot-stat-sub">등록된 경기 기준</div>
           </div>
@@ -204,7 +170,7 @@ export function AgotDashboard() {
                 <TrendingUp size={15} />
               </span>
             </div>
-            <div className="agot-stat-value">{totals.progressRate}%</div>
+            <div className="agot-stat-value">{progressRate}%</div>
             <div className="agot-stat-sub">전체 경기 완료율</div>
           </div>
         </div>
@@ -239,39 +205,57 @@ export function AgotDashboard() {
                     </tr>
                   </thead>
                   <tbody>
-                    {compRows.map((row) => (
-                      <tr key={row.competitionId}>
-                        <td>
-                          <Link
-                            href="/match-records"
-                            onClick={() => selectCompetition(row.competitionId)}
-                          >
-                            <strong>{row.name}</strong>
-                            <span className="agot-table-sub">
-                              {row.categoryLabel}
+                    {compRows.map((row) => {
+                      const rate = Math.round((row.progressRate ?? 0) * 10) / 10;
+                      const statusLabel =
+                        row.status === "COMPLETED" ||
+                        (row.totalMatches > 0 &&
+                          row.completedMatches === row.totalMatches)
+                          ? "완료"
+                          : row.status === "IN_PROGRESS" ||
+                              row.completedMatches > 0
+                            ? "진행"
+                            : "준비";
+                      return (
+                        <tr key={row.competitionId}>
+                          <td>
+                            <Link
+                              href="/match-records"
+                              onClick={() =>
+                                selectCompetition(String(row.competitionId))
+                              }
+                            >
+                              <strong>{row.competitionName}</strong>
+                              <span className="agot-table-sub">
+                                {eventTypeToCategoryLabel(
+                                  row.eventType,
+                                  undefined,
+                                  row.competitionName,
+                                )}
+                              </span>
+                            </Link>
+                          </td>
+                          <td>{row.entryCount}팀</td>
+                          <td>
+                            {row.completedMatches} / {row.totalMatches}
+                          </td>
+                          <td>{rate}%</td>
+                          <td>
+                            <span
+                              className={`agot-pill ${
+                                statusLabel === "완료"
+                                  ? "blue"
+                                  : statusLabel === "진행"
+                                    ? "teal"
+                                    : "amber"
+                              }`}
+                            >
+                              {statusLabel}
                             </span>
-                          </Link>
-                        </td>
-                        <td>{row.entryCount}팀</td>
-                        <td>
-                          {row.completedMatches} / {row.totalMatches}
-                        </td>
-                        <td>{row.progressRate}%</td>
-                        <td>
-                          <span
-                            className={`agot-pill ${
-                              row.statusLabel === "완료"
-                                ? "blue"
-                                : row.statusLabel === "진행"
-                                  ? "teal"
-                                  : "amber"
-                            }`}
-                          >
-                            {row.statusLabel}
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -284,30 +268,30 @@ export function AgotDashboard() {
             </div>
             <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
               <span>전체 경기 진행률</span>
-              <span>{totals.progressRate}%</span>
+              <span>{progressRate}%</span>
             </div>
             <div className="agot-progress-track">
               <div
                 className="agot-progress-bar"
-                style={{ width: `${Math.min(100, totals.progressRate)}%` }}
+                style={{ width: `${Math.min(100, progressRate)}%` }}
               />
             </div>
             <div className="agot-kv-list">
               <div className="agot-kv-row">
                 <span>회원 등록</span>
-                <strong>{totals.memberCount}건</strong>
+                <strong>{pipeline.memberRegistered}건</strong>
               </div>
               <div className="agot-kv-row">
                 <span>종목별 참가 등록</span>
-                <strong>{totals.entryCount}건</strong>
+                <strong>{pipeline.entriesRegistered}건</strong>
               </div>
               <div className="agot-kv-row">
                 <span>대진표 생성</span>
-                <strong>{totals.drawsGenerated}건</strong>
+                <strong>{pipeline.drawsGenerated}건</strong>
               </div>
               <div className="agot-kv-row">
                 <span>결과 등록 완료</span>
-                <strong>{totals.completedMatches}건</strong>
+                <strong>{pipeline.resultsCompleted}건</strong>
               </div>
             </div>
           </section>

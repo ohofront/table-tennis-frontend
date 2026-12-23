@@ -1,44 +1,28 @@
 "use client";
-import { useMemo, useState } from "react";
-import Link from "next/link";
+import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { useList } from "@/hooks/useApi";
-import { api, json } from "@/lib/api";
-import type { Player } from "@/lib/types";
+import { useDebounce } from "@/hooks/useDebounce";
+import { api, json, queryString } from "@/lib/api";
 import {
   DIVISION_OPTIONS,
-  divisionLabelToRanking,
   downloadCsv,
-  rankingToDivisionLabel,
+  type MemberRequest,
+  type MemberResponse,
 } from "@/lib/agotData";
 import { QueryState } from "@/components/common/QueryState";
 import { Modal } from "@/components/common/Modal";
-import { PendingApiBanner } from "@/components/agot/TournamentCompetitionBar";
 import { useAuth } from "@/store/auth";
-
-interface NormalizedMember {
-  userId: string;
-  name: string;
-  nickname: string;
-  gender: "M" | "F";
-  division: string;
-  club: string;
-  birthYear: string;
-  birthDate: string;
-  isLocal: boolean;
-  isHope: boolean;
-  notes: string;
-}
 
 interface MemberFormState {
   name: string;
   gender: "M" | "F";
   division: string;
-  club: string;
+  clubName: string;
   birthYear: string;
   isLocal: boolean;
-  isHope: boolean;
+  isHopeEligible: boolean;
   notes: string;
 }
 
@@ -46,68 +30,36 @@ const emptyMemberForm = (): MemberFormState => ({
   name: "",
   gender: "M",
   division: "6부",
-  club: "AGOT",
+  clubName: "AGOT",
   birthYear: "",
   isLocal: false,
-  isHope: false,
+  isHopeEligible: false,
   notes: "",
 });
-
-function toNormalizedMember(rawItem: Player): NormalizedMember {
-  const raw = rawItem as unknown as Record<string, unknown>;
-  const openRanking =
-    typeof raw.openRanking === "number" ? raw.openRanking : undefined;
-  const regionRanking =
-    typeof raw.regionRanking === "number" ? raw.regionRanking : undefined;
-  const birthDate = String(rawItem.birthDate ?? raw.birthDate ?? "");
-  const birthYear = birthDate ? birthDate.slice(0, 4) : "";
-  const division = rankingToDivisionLabel(openRanking, rawItem.openDivision);
-  return {
-    userId: String(rawItem.userId ?? raw.id ?? ""),
-    name: String(raw.realName ?? rawItem.name ?? raw.userName ?? "회원"),
-    nickname: String(raw.userName ?? rawItem.nickname ?? ""),
-    gender: ((rawItem.gender ?? raw.gender ?? "M") as "M" | "F"),
-    division,
-    club: String(raw.clubName ?? rawItem.club ?? ""),
-    birthYear,
-    birthDate,
-    isLocal: Boolean(raw.isLocal ?? (regionRanking !== undefined && regionRanking >= 0)),
-    isHope: Boolean(raw.isHopeEligible ?? division === "희망부"),
-    notes: String(raw.notes ?? ""),
-  };
-}
 
 export function AgotMembers() {
   const queryClient = useQueryClient();
   const isAdmin = useAuth((s) => s.session?.user.role === "ADMIN");
-  const usersQuery = useList<Player>("/users");
 
   const [searchInput, setSearchInput] = useState("");
-  const [appliedKeyword, setAppliedKeyword] = useState("");
+  const debouncedKeyword = useDebounce(searchInput, 300);
+
+  const membersPath = `/members${queryString({
+    keyword: debouncedKeyword.trim() || undefined,
+    size: 200,
+    sort: "name,asc",
+  })}`;
+  const membersQuery = useList<MemberResponse>(membersPath);
+  const members = membersQuery.data ?? [];
+
   const [modalMode, setModalMode] = useState<"create" | "edit" | null>(null);
-  const [editingMember, setEditingMember] = useState<NormalizedMember | null>(
+  const [editingMember, setEditingMember] = useState<MemberResponse | null>(
     null,
   );
   const [form, setForm] = useState<MemberFormState>(emptyMemberForm);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [feedback, setFeedback] = useState("");
-
-  const allMembers = useMemo(
-    () => (usersQuery.data ?? []).map(toNormalizedMember),
-    [usersQuery.data],
-  );
-
-  const filteredMembers = useMemo(() => {
-    const q = appliedKeyword.trim().toLowerCase();
-    if (!q) return allMembers;
-    return allMembers.filter(
-      (m) =>
-        m.name.toLowerCase().includes(q) ||
-        m.club.toLowerCase().includes(q) ||
-        m.division.toLowerCase().includes(q),
-    );
-  }, [allMembers, appliedKeyword]);
 
   function openCreate() {
     setEditingMember(null);
@@ -116,17 +68,17 @@ export function AgotMembers() {
     setModalMode("create");
   }
 
-  function openEdit(m: NormalizedMember) {
+  function openEdit(m: MemberResponse) {
     setEditingMember(m);
     setForm({
       name: m.name,
-      gender: m.gender,
-      division: m.division === "-" ? "6부" : m.division,
-      club: m.club,
-      birthYear: m.birthYear,
-      isLocal: m.isLocal,
-      isHope: m.isHope,
-      notes: m.notes,
+      gender: m.gender === "F" ? "F" : "M",
+      division: m.division || "6부",
+      clubName: m.clubName || "",
+      birthYear: m.birthYear ? String(m.birthYear) : "",
+      isLocal: Boolean(m.isLocal),
+      isHopeEligible: Boolean(m.isHopeEligible),
+      notes: m.notes || "",
     });
     setError("");
     setModalMode("edit");
@@ -135,15 +87,16 @@ export function AgotMembers() {
   function handleExportCsv() {
     downloadCsv(
       `AGOT_회원목록_${new Date().toISOString().slice(0, 10)}.csv`,
-      ["이름", "성별", "부수", "소속", "출생연도", "관내", "희망부"],
-      filteredMembers.map((m) => [
+      ["이름", "성별", "부수", "소속", "출생연도", "관내", "희망부", "비고"],
+      members.map((m) => [
         m.name,
         m.gender === "F" ? "여" : "남",
         m.division,
-        m.club || "-",
-        m.birthYear || "-",
+        m.clubName || "-",
+        m.birthYear ? String(m.birthYear) : "-",
         m.isLocal ? "관내" : "-",
-        m.isHope ? "대상" : "-",
+        m.isHopeEligible ? "대상" : "-",
+        m.notes || "",
       ]),
     );
   }
@@ -155,59 +108,76 @@ export function AgotMembers() {
       return;
     }
     if (!isAdmin) {
-      setError("관리자(ADMIN) 로그인 후 회원 정보를 등록/수정할 수 있습니다.");
+      setError("관리자(ADMIN) 로그인 후 회원 정보를 등록하거나 수정할 수 있습니다.");
       return;
     }
 
-    if (modalMode === "create") {
-      setError(
-        "계정 없는 회원 현장 등록 API(POST /api/v1/members)는 백엔드 추가 개발 대상입니다. 현재 백엔드에서는 이메일 계정 기반 선수 등록(/players/new)을 이용해 주세요.",
-      );
+    const parsedYear = form.birthYear.trim()
+      ? Number(form.birthYear.trim())
+      : undefined;
+    if (
+      parsedYear !== undefined &&
+      (!Number.isInteger(parsedYear) ||
+        parsedYear < 1900 ||
+        parsedYear > new Date().getFullYear())
+    ) {
+      setError("출생연도를 4자리 연도(예: 1975)로 올바르게 입력해주세요.");
       return;
     }
 
-    if (!editingMember) return;
+    const payload: MemberRequest = {
+      name: form.name.trim(),
+      gender: form.gender,
+      division: form.division,
+      clubName: form.clubName.trim() || undefined,
+      birthYear: parsedYear,
+      isLocal: form.isLocal,
+      isHopeEligible: form.isHopeEligible,
+      notes: form.notes.trim() || undefined,
+      ...(editingMember?.userId ? { userId: editingMember.userId } : {}),
+    };
+
     setBusy(true);
     setError("");
     setFeedback("");
     try {
-      const openRanking = divisionLabelToRanking(form.division);
-      const birthDate =
-        /^\d{4}$/.test(form.birthYear.trim())
-          ? editingMember.birthDate.startsWith(form.birthYear.trim())
-            ? editingMember.birthDate
-            : `${form.birthYear.trim()}-01-01`
-          : undefined;
-
-      await api(
-        `/users/${editingMember.userId}`,
-        json("PUT", {
-          realName: form.name.trim(),
-          userName: editingMember.nickname || form.name.trim(),
-          gender: form.gender,
-          clubName: form.club.trim() || undefined,
-          ...(openRanking !== undefined ? { openRanking } : {}),
-          ...(form.isLocal && openRanking !== undefined
-            ? { regionRanking: openRanking }
-            : {}),
-          ...(birthDate ? { birthDate } : {}),
-        }),
-      );
-      setFeedback(`'${form.name.trim()}' 회원 정보가 저장되었습니다.`);
-      await queryClient.invalidateQueries({ queryKey: ["/users"] });
+      if (modalMode === "edit" && editingMember) {
+        await api(
+          `/members/${editingMember.memberId}`,
+          json("PUT", payload),
+        );
+        setFeedback(`'${form.name.trim()}' 회원 정보가 수정되었습니다.`);
+      } else {
+        await api("/members", json("POST", payload));
+        setFeedback(`'${form.name.trim()}' 회원이 등록되었습니다.`);
+      }
+      await queryClient.invalidateQueries();
       setModalMode(null);
     } catch (err) {
-      setError((err as Error).message || "회원 수정에 실패했습니다.");
+      setError((err as Error).message || "회원 저장에 실패했습니다.");
     } finally {
       setBusy(false);
     }
   }
 
-  function handleDeleteClick(m: NormalizedMember) {
+  async function handleDelete(m: MemberResponse) {
+    if (!isAdmin) {
+      setError("관리자(ADMIN) 로그인 후 회원을 삭제할 수 있습니다.");
+      return;
+    }
+    if (!confirm(`'${m.name}' 회원을 삭제하시겠습니까?`)) return;
+    setBusy(true);
+    setError("");
     setFeedback("");
-    setError(
-      `'${m.name}' 삭제: 현재 백엔드에 회원 삭제 API(DELETE /api/v1/members/{id})가 없어 API 추가 후 활성화됩니다.`,
-    );
+    try {
+      await api(`/members/${m.memberId}`, json("DELETE"));
+      setFeedback(`'${m.name}' 회원이 삭제되었습니다.`);
+      await queryClient.invalidateQueries();
+    } catch (err) {
+      setError((err as Error).message || "회원 삭제에 실패했습니다.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -222,7 +192,7 @@ export function AgotMembers() {
             type="button"
             className="agot-btn"
             onClick={handleExportCsv}
-            disabled={!filteredMembers.length}
+            disabled={!members.length}
           >
             CSV 내보내기
           </button>
@@ -231,11 +201,6 @@ export function AgotMembers() {
           </button>
         </div>
       </div>
-
-      <PendingApiBanner
-        endpoint="POST·DELETE /api/v1/members"
-        description="목록 조회(GET /users)와 수정(PUT /users/{id})은 연동되어 있으며, 계정 없는 회원 즉시 등록·삭제·관내/희망부 전용 필드는 백엔드 API 추가 예정입니다."
-      />
 
       {feedback && (
         <div className="agot-notice-box" role="status" style={{ marginBottom: 14 }}>
@@ -248,54 +213,51 @@ export function AgotMembers() {
         </p>
       )}
 
-      <QueryState
-        pending={usersQuery.isPending}
-        error={usersQuery.error}
-        retry={() => usersQuery.refetch()}
-      >
-        <section className="agot-card">
-          <div className="agot-card-header">
-            <h2>회원 목록 {filteredMembers.length}명</h2>
+      <section className="agot-card">
+        <div className="agot-card-header">
+          <h2>회원 목록 {members.length}명</h2>
+        </div>
+
+        <form
+          className="agot-search-row"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void membersQuery.refetch();
+          }}
+        >
+          <div className="field">
+            <label htmlFor="member-search">이름 / 소속 / 부수 검색</label>
+            <input
+              id="member-search"
+              aria-label="선수 이름 검색"
+              type="text"
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              placeholder="회원 이름 또는 소속 입력"
+            />
           </div>
-
-          <form
-            className="agot-search-row"
-            onSubmit={(e) => {
-              e.preventDefault();
-              setAppliedKeyword(searchInput);
-            }}
+          <button type="submit" className="agot-btn primary">
+            조회
+          </button>
+          <button
+            type="button"
+            className="agot-btn"
+            onClick={() => setSearchInput("")}
           >
-            <div className="field">
-              <label htmlFor="member-search">이름 / 소속 / 부수 검색</label>
-              <input
-                id="member-search"
-                aria-label="선수 이름 검색"
-                type="text"
-                value={searchInput}
-                onChange={(e) => {
-                  setSearchInput(e.target.value);
-                  setAppliedKeyword(e.target.value);
-                }}
-                placeholder="회원 이름 또는 소속 입력"
-              />
-            </div>
-            <button type="submit" className="agot-btn primary">
-              조회
-            </button>
-            <button
-              type="button"
-              className="agot-btn"
-              onClick={() => {
-                setSearchInput("");
-                setAppliedKeyword("");
-              }}
-            >
-              초기화
-            </button>
-          </form>
+            초기화
+          </button>
+        </form>
 
-          {filteredMembers.length === 0 ? (
-            <div className="agot-notice-box">조건에 해당하는 회원이 없습니다.</div>
+        <QueryState
+          pending={membersQuery.isPending}
+          error={membersQuery.error}
+          retry={() => membersQuery.refetch()}
+        >
+          {members.length === 0 ? (
+            <div className="agot-notice-box">
+              등록된 회원이 없습니다. 우측 상단의 <strong>+ 회원 등록</strong> 버튼으로
+              선수 정보를 등록하세요.
+            </div>
           ) : (
             <div className="agot-table-wrap">
               <table className="agot-table">
@@ -312,16 +274,14 @@ export function AgotMembers() {
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredMembers.map((m) => (
-                    <tr key={m.userId}>
+                  {members.map((m) => (
+                    <tr key={m.memberId}>
                       <td>
-                        <Link href={`/players/${m.userId}`}>
-                          <strong>{m.name}</strong>
-                        </Link>
+                        <strong>{m.name}</strong>
                       </td>
                       <td>{m.gender === "F" ? "여" : "남"}</td>
                       <td>{m.division}</td>
-                      <td>{m.club || "-"}</td>
+                      <td>{m.clubName || "-"}</td>
                       <td>{m.birthYear || "-"}</td>
                       <td>
                         {m.isLocal ? (
@@ -331,8 +291,8 @@ export function AgotMembers() {
                         )}
                       </td>
                       <td>
-                        {m.isHope ? (
-                          <span className="agot-pill blue">희망부</span>
+                        {m.isHopeEligible ? (
+                          <span className="agot-pill blue">대상</span>
                         ) : (
                           "-"
                         )}
@@ -349,7 +309,8 @@ export function AgotMembers() {
                           <button
                             type="button"
                             className="agot-btn sm danger-outline"
-                            onClick={() => handleDeleteClick(m)}
+                            disabled={busy}
+                            onClick={() => void handleDelete(m)}
                           >
                             삭제
                           </button>
@@ -361,8 +322,8 @@ export function AgotMembers() {
               </table>
             </div>
           )}
-        </section>
-      </QueryState>
+        </QueryState>
+      </section>
 
       {modalMode && (
         <Modal
@@ -392,6 +353,7 @@ export function AgotMembers() {
                   id="m-name"
                   type="text"
                   required
+                  maxLength={30}
                   value={form.name}
                   onChange={(e) => setForm({ ...form, name: e.target.value })}
                 />
@@ -433,8 +395,11 @@ export function AgotMembers() {
                 <input
                   id="m-club"
                   type="text"
-                  value={form.club}
-                  onChange={(e) => setForm({ ...form, club: e.target.value })}
+                  maxLength={50}
+                  value={form.clubName}
+                  onChange={(e) =>
+                    setForm({ ...form, clubName: e.target.value })
+                  }
                   placeholder="AGOT"
                 />
               </div>
@@ -446,13 +411,13 @@ export function AgotMembers() {
                 <input
                   id="m-birth"
                   type="number"
-                  min={1920}
+                  min={1900}
                   max={new Date().getFullYear()}
                   value={form.birthYear}
                   onChange={(e) =>
                     setForm({ ...form, birthYear: e.target.value })
                   }
-                  placeholder="예: 1975"
+                  placeholder="예: 1965"
                 />
               </div>
               <div className="field">
@@ -476,9 +441,9 @@ export function AgotMembers() {
                 <label className="agot-check-label">
                   <input
                     type="checkbox"
-                    checked={form.isHope}
+                    checked={form.isHopeEligible}
                     onChange={(e) =>
-                      setForm({ ...form, isHope: e.target.checked })
+                      setForm({ ...form, isHopeEligible: e.target.checked })
                     }
                   />
                   <span>초보 및 출전 이력 확인</span>
@@ -489,22 +454,13 @@ export function AgotMembers() {
                 <input
                   id="m-notes"
                   type="text"
+                  maxLength={200}
                   value={form.notes}
                   onChange={(e) => setForm({ ...form, notes: e.target.value })}
-                  placeholder="특이사항 메모"
+                  placeholder="예시 회원"
                 />
               </div>
             </div>
-
-            {modalMode === "create" && isAdmin && (
-              <div className="agot-notice-box" style={{ marginBottom: 10 }}>
-                계정 기반 신규 선수를 지금 바로 등록하려면{" "}
-                <Link href="/players/new" className="text-link">
-                  <strong>관리자 계정 기반 선수 등록 화면(/players/new)</strong>
-                </Link>
-                을 이용할 수도 있습니다.
-              </div>
-            )}
 
             {error && (
               <p className="alert" role="alert">

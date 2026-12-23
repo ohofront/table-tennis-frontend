@@ -1,12 +1,11 @@
 "use client";
 import { useEffect, useState } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
-import { useQueries, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
-import { api, json, list } from "@/lib/api";
-import type { Competition } from "@/lib/types";
+import { api, json } from "@/lib/api";
 import { useActiveTournament } from "@/store/agot";
-import { buildEventMeta, type NormalizedAgotTournament } from "@/lib/agotData";
+import type { NormalizedAgotTournament } from "@/lib/agotData";
 import { QueryState } from "@/components/common/QueryState";
 import { Modal } from "@/components/common/Modal";
 import { useAuth } from "@/store/auth";
@@ -60,18 +59,6 @@ export function AgotTournaments() {
     }
   }, [searchParams, router]);
 
-  const compCountQueries = useQueries({
-    queries: tournaments.map((t) => ({
-      queryKey: [`/tournaments/${t.year}/${t.tournamentId}/competitions`],
-      queryFn: ({ signal }: { signal?: AbortSignal }) =>
-        list<Competition>(
-          `/tournaments/${t.year}/${t.tournamentId}/competitions`,
-          signal,
-        ),
-      enabled: Boolean(t.tournamentId),
-    })),
-  });
-
   function openCreate() {
     setEditingTarget(null);
     setForm(emptyForm());
@@ -116,8 +103,9 @@ export function AgotTournaments() {
       tournamentName: form.name.trim(),
       startDate: form.date,
       endDate: form.date,
-      location: form.venue.trim() || form.region.trim() || undefined,
-      eventInfo: buildEventMeta(form.region, form.hostName) || undefined,
+      region: form.region.trim() || undefined,
+      hostName: form.hostName.trim() || undefined,
+      location: form.venue.trim() || undefined,
       notes: form.notes.trim() || undefined,
       status: editingTarget?.status ?? "SCHEDULED",
     };
@@ -141,7 +129,7 @@ export function AgotTournaments() {
         }
         setFeedback(`'${form.name.trim()}' 대회가 등록되었습니다.`);
       }
-      await queryClient.invalidateQueries({ queryKey: ["/tournaments"] });
+      await queryClient.invalidateQueries();
       setModalMode(null);
     } catch (err) {
       setError((err as Error).message || "대회 저장에 실패했습니다.");
@@ -165,7 +153,7 @@ export function AgotTournaments() {
         json("DELETE"),
       );
       setFeedback(`'${t.name}' 대회가 삭제되었습니다.`);
-      await queryClient.invalidateQueries({ queryKey: ["/tournaments"] });
+      await queryClient.invalidateQueries();
     } catch (err) {
       setError((err as Error).message || "대회 삭제에 실패했습니다.");
     } finally {
@@ -227,15 +215,12 @@ export function AgotTournaments() {
                   </tr>
                 </thead>
                 <tbody>
-                  {tournaments.map((t, idx) => {
+                  {tournaments.map((t) => {
                     const isSelected = activeTournament?.key === t.key;
-                    const compCount = compCountQueries[idx]?.data?.length ?? 0;
-                    const placeLabel = [
-                      t.region,
-                      t.venue !== "-" ? t.venue : "",
-                    ]
-                      .filter(Boolean)
-                      .join(" / ") || "-";
+                    const placeLabel =
+                      [t.region, t.venue !== "-" ? t.venue : ""]
+                        .filter(Boolean)
+                        .join(" / ") || "-";
 
                     return (
                       <tr key={t.key}>
@@ -249,7 +234,7 @@ export function AgotTournaments() {
                         </td>
                         <td>{t.startDate || "-"}</td>
                         <td>{placeLabel}</td>
-                        <td>{compCount}</td>
+                        <td>{t.competitionCount}</td>
                         <td>{t.progressRate}%</td>
                         <td>
                           <div className="agot-row-actions">
@@ -315,6 +300,7 @@ export function AgotTournaments() {
                 id="t-name"
                 type="text"
                 required
+                maxLength={100}
                 value={form.name}
                 onChange={(e) => setForm({ ...form, name: e.target.value })}
                 placeholder="예: AGOT 친선 탁구대회"
@@ -337,6 +323,7 @@ export function AgotTournaments() {
                 <input
                   id="t-region"
                   type="text"
+                  maxLength={50}
                   value={form.region}
                   onChange={(e) => setForm({ ...form, region: e.target.value })}
                   placeholder="마포구"
@@ -350,6 +337,7 @@ export function AgotTournaments() {
                 <input
                   id="t-host"
                   type="text"
+                  maxLength={50}
                   value={form.hostName}
                   onChange={(e) =>
                     setForm({ ...form, hostName: e.target.value })
@@ -362,6 +350,7 @@ export function AgotTournaments() {
                 <input
                   id="t-venue"
                   type="text"
+                  maxLength={100}
                   value={form.venue}
                   onChange={(e) => setForm({ ...form, venue: e.target.value })}
                   placeholder="AGOT 탁구장"
@@ -374,6 +363,7 @@ export function AgotTournaments() {
               <textarea
                 id="t-notes"
                 rows={3}
+                maxLength={500}
                 value={form.notes}
                 onChange={(e) => setForm({ ...form, notes: e.target.value })}
                 placeholder="대회 안내 및 특이사항을 입력하세요."
