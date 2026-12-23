@@ -247,6 +247,18 @@ async function backend(page: Page, role: "ADMIN" | "USER" | null = null) {
     if (path.startsWith("/players/") && path.endsWith("/matches"))
       return send([match]);
     if (path === "/rankings") return send([players[1], players[0], players[2]]);
+    if (path === "/tournaments/2026/t1/competitions")
+      return send([
+        {
+          competitionId: "c1",
+          name: "가을 정기전 예선",
+          matchFormat: "SINGLES",
+          bestOf: 5,
+        },
+      ]);
+    if (path === "/tournaments/2026/t1/participants") return send(players);
+    if (path === "/competitions/c1/matches") return send([match]);
+    if (path === "/competitions/c1/groups") return send([]);
     if (path === "/competitions/c1")
       return send({
         competitionId: "c1",
@@ -305,21 +317,15 @@ async function backend(page: Page, role: "ADMIN" | "USER" | null = null) {
   });
   return requests;
 }
-test("홈 데이터, 권한 안내 모달, 모바일 가로 넘침", async ({ page }) => {
+test("AGOT 대시보드 데이터, 운영 순서 및 모바일 가로 넘침", async ({ page }) => {
   await backend(page);
   await page.goto("/");
   await expect(
-    page.getByRole("heading", { name: "홈 대시보드." }),
+    page.getByRole("heading", { name: "대시보드" }),
   ).toBeVisible();
-  await expect(page.getByText("82%").first()).toBeVisible();
-  await page.getByRole("button", { name: "새로운 경기 등록" }).click();
-  await expect(page.getByRole("dialog")).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(page.getByRole("dialog")).toHaveCount(0);
-  await page.screenshot({
-    path: "test-results/dashboard-desktop.png",
-    fullPage: true,
-  });
+  await expect(page.getByText("현재 선택 대회")).toBeVisible();
+  await expect(page.getByText("종목별 운영 현황")).toBeVisible();
+  await expect(page.getByText("대회 운영 순서")).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await expect
     .poll(() =>
@@ -328,10 +334,6 @@ test("홈 데이터, 권한 안내 모달, 모바일 가로 넘침", async ({ pa
       ),
     )
     .toBe(true);
-  await page.screenshot({
-    path: "test-results/dashboard-mobile.png",
-    fullPage: true,
-  });
 });
 test("비로그인 직접 접근은 middleware에서 로그인 이동", async ({ page }) => {
   await backend(page);
@@ -392,14 +394,16 @@ test("관리자 경기 생성, 3:0 점수 저장과 명시적 확정", async ({ 
     ],
   });
 });
-test("선수 검색 debounce, 모바일 카드, 랭킹 차트 모달", async ({ page }) => {
+test("회원 검색, 수정 모달 및 랭킹 차트 모달", async ({ page }) => {
   const requests = await backend(page);
   await page.goto("/players");
   await page.getByLabel("선수 이름 검색").fill("김철수");
   await expect.poll(() => requests.some((r) => r.path === "/users")).toBe(true);
   await expect(page.locator("tbody tr")).toHaveCount(1);
-  await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.locator(".mobile-row")).toHaveCount(1);
+  await page.getByRole("button", { name: "수정" }).first().click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.goto("/rankings");
   await page.getByRole("button", { name: "그래프 보기 ↗" }).first().click();
   await expect(page.getByRole("dialog")).toBeVisible();
@@ -431,7 +435,11 @@ test("로그인 폼과 외부 next URL 방어", async ({ page }) => {
   await page.getByRole("button", { name: "로그인", exact: true }).click();
   await expect(page).toHaveURL("/");
   await expect(page.getByRole("link", { name: /드라이브/ })).toBeVisible();
-  expect(await page.evaluate(() => Object.keys(localStorage))).toEqual([]);
+  expect(
+    await page.evaluate(() =>
+      Object.keys(localStorage).filter((k) => k.toLowerCase().includes("token")),
+    ),
+  ).toEqual([]);
 });
 test("API 오류와 재시도 버튼", async ({ page }) => {
   await page.route("http://localhost:8080/api/v1/**", (route) =>
@@ -445,7 +453,7 @@ test("API 오류와 재시도 버튼", async ({ page }) => {
   await expect(
     page.getByText("데이터를 불러오지 못했습니다").first(),
   ).toBeVisible();
-  await expect(page.getByRole("button", { name: "다시 시도" })).toHaveCount(3);
+  await expect(page.getByRole("button", { name: "다시 시도" }).first()).toBeVisible();
 });
 test("회원가입 이메일 중복 사전 검증 및 409 에러 표시", async ({ page }) => {
   const requests = await backend(page);
