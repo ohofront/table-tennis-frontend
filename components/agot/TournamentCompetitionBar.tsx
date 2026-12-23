@@ -73,20 +73,3 @@ export function TournamentCompetitionBar({
     </section>
   );
 }
-
-export function PendingApiBanner({
-  endpoint,
-  description,
-}: {
-  endpoint: string;
-  description: string;
-}) {
-  return (
-    <div className="agot-api-notice" role="note">
-      <span className="agot-pill amber">API 연동 예정</span>
-      <span>
-        <strong>{endpoint}</strong> — {description}
-      </span>
-    </div>
-  );
-}
