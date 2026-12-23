@@ -6,12 +6,39 @@ import type {
   Tournament,
 } from "./types";
 
-export type AgotEventCategory = "개인단식" | "개인복식" | "혼합복식";
+export type AgotEventCategory = "개인단식" | "개인복식" | "혼합복식" | "단체전";
 export type AgotEventTypeCode = "SINGLES" | "DOUBLES" | "MIXED_DOUBLES" | "TEAM";
+export type EventCriteriaCategory =
+  | "SINGLES"
+  | "DOUBLES"
+  | "MIXED_DOUBLES"
+  | "TEAM";
+export type EventCriteriaGender = "M" | "F" | "MIXED" | "ANY";
+export type EventCriteriaRegionScope = "OPEN" | "LOCAL";
+
+export const EVENT_CRITERIA_CATEGORY_OPTIONS: readonly {
+  value: EventCriteriaCategory;
+  label: AgotEventCategory;
+}[] = [
+  { value: "SINGLES", label: "개인단식" },
+  { value: "DOUBLES", label: "개인복식" },
+  { value: "MIXED_DOUBLES", label: "혼합복식" },
+  { value: "TEAM", label: "단체전" },
+];
+
+export const EVENT_CRITERIA_GENDER_OPTIONS: readonly {
+  value: EventCriteriaGender;
+  label: string;
+}[] = [
+  { value: "M", label: "남자" },
+  { value: "F", label: "여자" },
+  { value: "MIXED", label: "혼합" },
+  { value: "ANY", label: "무관" },
+];
 
 export interface EventCriterion {
   id: number;
-  categoryCode: "SINGLES" | "DOUBLES" | "MIXED_DOUBLES";
+  categoryCode: EventCriteriaCategory;
   category: AgotEventCategory;
   name: string;
   region: "오픈" | "관내";
@@ -59,10 +86,13 @@ export function eventTypeToCategoryLabel(
   matchFormat?: string,
   name?: string,
 ): AgotEventCategory {
+  if (eventType === "TEAM") return "단체전";
   if (eventType === "MIXED_DOUBLES") return "혼합복식";
   if (eventType === "DOUBLES") return "개인복식";
   if (eventType === "SINGLES") return "개인단식";
+  if (name && name.includes("단체")) return "단체전";
   if (name && (name.includes("혼합") || name.includes("혼성"))) return "혼합복식";
+  if (matchFormat === "TEAM") return "단체전";
   if (matchFormat === "DOUBLES") return "개인복식";
   return "개인단식";
 }
@@ -160,17 +190,30 @@ export interface MemberBulkResponse {
 
 export interface EventCriteriaResponse {
   criteriaId: number;
-  category: "SINGLES" | "DOUBLES" | "MIXED_DOUBLES" | string;
+  category: EventCriteriaCategory | string;
   categoryLabel: string;
   name: string;
-  gender?: string;
-  regionScope: "OPEN" | "LOCAL" | string;
+  gender?: EventCriteriaGender | string;
+  regionScope: EventCriteriaRegionScope | string;
   divisionRange: string;
   handicapSumMin?: number | null;
   handicapSumMax?: number | null;
   maxHandicap?: number | null;
   description: string;
   displayOrder: number;
+}
+
+export interface EventCriteriaRequest {
+  category: EventCriteriaCategory;
+  name: string;
+  gender?: EventCriteriaGender;
+  regionScope: EventCriteriaRegionScope;
+  divisionRange: string;
+  handicapSumMin?: number;
+  handicapSumMax?: number;
+  maxHandicap?: number;
+  description?: string;
+  displayOrder?: number;
 }
 
 export interface EntryMemberItem {
@@ -489,11 +532,13 @@ export function normalizeAgotCompetition(c: Competition): NormalizedAgotCompetit
     eventTypeRaw === "SINGLES" ||
     eventTypeRaw === "TEAM"
       ? eventTypeRaw
-      : categoryLabel === "혼합복식"
-        ? "MIXED_DOUBLES"
-        : categoryLabel === "개인복식"
-          ? "DOUBLES"
-          : "SINGLES";
+      : categoryLabel === "단체전"
+        ? "TEAM"
+        : categoryLabel === "혼합복식"
+          ? "MIXED_DOUBLES"
+          : categoryLabel === "개인복식"
+            ? "DOUBLES"
+            : "SINGLES";
 
   return {
     competitionId: String(c.competitionId ?? raw.id ?? ""),
