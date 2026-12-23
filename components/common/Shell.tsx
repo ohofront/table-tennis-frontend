@@ -53,7 +53,12 @@ const navGroups = [
     group: "시스템",
     breadcrumb: "시스템",
     items: [
-      { href: "/users", label: "사용자 계정 관리", icon: UserCog },
+      {
+        href: "/users",
+        label: "사용자 계정 관리",
+        icon: UserCog,
+        adminOnly: true,
+      },
       { href: "/backup", label: "데이터 백업 관리", icon: Download },
       { href: "/manual", label: "사용매뉴얼", icon: HelpCircle },
     ],
@@ -99,6 +104,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
+  const isAdmin = session?.user?.role === "ADMIN";
+  const currentBreadcrumb = resolveBreadcrumb(path);
+
   async function logout() {
     setBusy(true);
     setError("");
@@ -115,8 +123,6 @@ export function Shell({ children }: { children: React.ReactNode }) {
     }
   }
 
-  const currentBreadcrumb = resolveBreadcrumb(path);
-
   return (
       <div className="app-shell agot-shell">
         <aside className="sidebar agot-sidebar">
@@ -131,30 +137,40 @@ export function Shell({ children }: { children: React.ReactNode }) {
           </Link>
 
           <nav aria-label="주 메뉴" className="agot-nav">
-            {navGroups.map(({ group, items }) => (
-                <div className="agot-nav-group" key={group}>
-                  <div className="nav-label agot-nav-label">{group}</div>
-                  {items.map(({ href, label, icon: Icon }) => {
-                    const isActive =
-                        href === "/" ? path === "/" : path.startsWith(href);
+            {navGroups.map(({ group, items }) => {
+              const visibleItems = items.filter(
+                  (item) => !("adminOnly" in item) || !item.adminOnly || isAdmin,
+              );
 
-                    return (
-                        <Link
-                            key={href}
-                            href={href}
-                            className={
-                              isActive
-                                  ? "nav-item agot-nav-item active"
-                                  : "nav-item agot-nav-item"
-                            }
-                        >
-                          <Icon size={17} />
-                          <span>{label}</span>
-                        </Link>
-                    );
-                  })}
-                </div>
-            ))}
+              if (visibleItems.length === 0) {
+                return null;
+              }
+
+              return (
+                  <div className="agot-nav-group" key={group}>
+                    <div className="nav-label agot-nav-label">{group}</div>
+                    {visibleItems.map(({ href, label, icon: Icon }) => {
+                      const isActive =
+                          href === "/" ? path === "/" : path.startsWith(href);
+
+                      return (
+                          <Link
+                              key={href}
+                              href={href}
+                              className={
+                                isActive
+                                    ? "nav-item agot-nav-item active"
+                                    : "nav-item agot-nav-item"
+                              }
+                          >
+                            <Icon size={17} />
+                            <span>{label}</span>
+                          </Link>
+                      );
+                    })}
+                  </div>
+              );
+            })}
           </nav>
 
           <div className="sidebar-bottom agot-sidebar-bottom">
@@ -193,7 +209,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
                       <span className="agot-user-name">
                     {session.user.nickname || session.user.name}
                   </span>
-                      {session.user.role === "ADMIN" && (
+                      {session.user?.role === "ADMIN" && (
                           <span className="agot-pill teal">관리자</span>
                       )}
                     </Link>

@@ -27,7 +27,7 @@ const statusBadgeStyles: Record<string, { label: string; className: string }> = 
 export function TournamentTeams({ year, id }: { year: string; id: string }) {
   const queryClient = useQueryClient();
   const session = useAuth((s) => s.session);
-  const isAdmin = session?.user.role === "ADMIN";
+  const isAdmin = session?.user?.role === "ADMIN";
 
   const teamsQuery = useList<TournamentTeamRegistration>(`/tournaments/${year}/${id}/teams`);
   const [isApplyModalOpen, setIsApplyModalOpen] = useState(false);

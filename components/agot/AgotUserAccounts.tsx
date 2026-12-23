@@ -1,11 +1,13 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Link from "next/link";
 import { Plus } from "lucide-react";
-import { useApi } from "@/hooks/useApi";
-import { useDebounce } from "@/hooks/useDebounce";
-import { queryString } from "@/lib/api";
 import { QueryState } from "@/components/common/QueryState";
+import { useApi } from "@/hooks/useApi";
+import { ApiError, queryString } from "@/lib/api";
+import { useDebounce } from "@/hooks/useDebounce";
+import { useAuth } from "@/store/auth";
 
 interface UserAccountResponse {
     userId: string | number;
@@ -27,7 +29,25 @@ interface UserAccountPageResponse {
     size?: number;
 }
 
-function normalizeUsers(data: UserAccountResponse[] | UserAccountPageResponse | undefined) {
+interface ApiPageMeta {
+    page?: number;
+    size?: number;
+    total?: number;
+}
+
+interface ApiResponsePage {
+    success?: boolean;
+    data?: UserAccountResponse[];
+    meta?: ApiPageMeta;
+}
+
+function normalizeUsers(
+    data:
+        | UserAccountResponse[]
+        | UserAccountPageResponse
+        | ApiResponsePage
+        | undefined,
+) {
     if (!data) {
         return {
             users: [],
@@ -42,15 +62,40 @@ function normalizeUsers(data: UserAccountResponse[] | UserAccountPageResponse | 
         };
     }
 
-    const users = Array.isArray(data.content) ? data.content : [];
+    if ("data" in data && Array.isArray(data.data)) {
+        return {
+            users: data.data,
+            count:
+                typeof data.meta?.total === "number"
+                    ? data.meta.total
+                    : data.data.length,
+        };
+    }
+
+    if ("content" in data && Array.isArray(data.content)) {
+        return {
+            users: data.content,
+            count:
+                typeof data.totalElements === "number"
+                    ? data.totalElements
+                    : data.content.length,
+        };
+    }
 
     return {
-        users,
-        count: typeof data.totalElements === "number" ? data.totalElements : users.length,
+        users: [],
+        count: 0,
     };
 }
 
+function getApiStatus(error: unknown): number | undefined {
+    return error instanceof ApiError ? error.status : undefined;
+}
+
 export function AgotUserAccounts() {
+    const session = useAuth((state) => state.session);
+    const isAdmin = session?.user?.role === "ADMIN";
+
     const [searchInput, setSearchInput] = useState("");
     const debouncedKeyword = useDebounce(searchInput, 300);
 
@@ -61,12 +106,66 @@ export function AgotUserAccounts() {
         keyword: debouncedKeyword.trim() || undefined,
     })}`;
 
-    const usersQuery = useApi<UserAccountResponse[] | UserAccountPageResponse>(usersPath);
+    const usersQuery = useApi<
+        UserAccountResponse[] | UserAccountPageResponse | ApiResponsePage
+    >(
+        usersPath,
+        Boolean(isAdmin),
+    );
 
     const { users, count } = useMemo(
         () => normalizeUsers(usersQuery.data),
         [usersQuery.data],
     );
+
+    const errorStatus = getApiStatus(usersQuery.error);
+
+    if (!session) {
+        return (
+            <div>
+                <div className="agot-page-header">
+                    <div>
+                        <h1>사용자 계정 관리</h1>
+                        <p>로그인 계정, 권한, 계정 상태를 관리합니다.</p>
+                    </div>
+                </div>
+
+                <section className="agot-card">
+                    <div className="agot-notice-box" role="alert">
+                        로그인이 필요합니다.
+                        <br />
+                        사용자 계정 관리는 ADMIN 권한으로 로그인한 사용자만 접근할 수
+                        있습니다.
+                    </div>
+
+                    <div style={{ marginTop: 14 }}>
+                        <Link href="/login" className="agot-btn primary">
+                            로그인으로 이동
+                        </Link>
+                    </div>
+                </section>
+            </div>
+        );
+    }
+
+    if (!isAdmin) {
+        return (
+            <div>
+                <div className="agot-page-header">
+                    <div>
+                        <h1>사용자 계정 관리</h1>
+                        <p>로그인 계정, 권한, 계정 상태를 관리합니다.</p>
+                    </div>
+                </div>
+
+                <section className="agot-card">
+                    <div className="agot-notice-box" role="alert">
+                        사용자 계정 관리 권한이 없습니다.
+                    </div>
+                </section>
+            </div>
+        );
+    }
 
     return (
         <div>
@@ -75,6 +174,7 @@ export function AgotUserAccounts() {
                     <h1>사용자 계정 관리</h1>
                     <p>로그인 계정, 권한, 계정 상태를 관리합니다.</p>
                 </div>
+
                 <div className="agot-header-actions">
                     <button type="button" className="agot-btn primary" disabled>
                         <Plus size={16} /> 사용자 등록
@@ -105,9 +205,11 @@ export function AgotUserAccounts() {
                             placeholder="이름 또는 로그인 ID 검색"
                         />
                     </div>
+
                     <button type="submit" className="agot-btn primary">
                         조회
                     </button>
+
                     <button
                         type="button"
                         className="agot-btn"
@@ -117,54 +219,71 @@ export function AgotUserAccounts() {
                     </button>
                 </form>
 
-                <QueryState
-                    pending={usersQuery.isPending}
-                    error={usersQuery.error}
-                    retry={() => usersQuery.refetch()}
-                >
-                    {users.length === 0 ? (
-                        <div className="agot-notice-box">
-                            등록된 사용자 계정이 없습니다.
+                {errorStatus === 401 ? (
+                    <div className="agot-notice-box" role="alert">
+                        로그인이 만료되었거나 인증 정보가 없습니다.
+                        <br />
+                        다시 로그인해 주세요.
+                        <div style={{ marginTop: 14 }}>
+                            <Link href="/login" className="agot-btn primary">
+                                로그인으로 이동
+                            </Link>
                         </div>
-                    ) : (
-                        <div className="agot-table-wrap">
-                            <table className="agot-table">
-                                <thead>
-                                <tr>
-                                    <th>이름</th>
-                                    <th>로그인 ID</th>
-                                    <th>소속 클럽</th>
-                                    <th>성별</th>
-                                    <th>권한/유형</th>
-                                    <th>오픈 랭킹</th>
-                                    <th>지역 랭킹</th>
-                                </tr>
-                                </thead>
-                                <tbody>
-                                {users.map((user) => (
-                                    <tr key={user.userId}>
-                                        <td>
-                                            <strong>{user.realName || "-"}</strong>
-                                        </td>
-                                        <td>{user.userName || "-"}</td>
-                                        <td>{user.clubName || "-"}</td>
-                                        <td>
-                                            {user.gender === "F"
-                                                ? "여"
-                                                : user.gender === "M"
-                                                    ? "남"
-                                                    : "-"}
-                                        </td>
-                                        <td>{user.userType || "-"}</td>
-                                        <td>{user.openRanking ?? "-"}</td>
-                                        <td>{user.regionRanking ?? "-"}</td>
+                    </div>
+                ) : errorStatus === 403 ? (
+                    <div className="agot-notice-box" role="alert">
+                        사용자 계정 관리 권한이 없습니다.
+                    </div>
+                ) : (
+                    <QueryState
+                        pending={usersQuery.isPending}
+                        error={usersQuery.error}
+                        retry={() => usersQuery.refetch()}
+                    >
+                        {users.length === 0 ? (
+                            <div className="agot-notice-box">
+                                등록된 사용자 계정이 없습니다.
+                            </div>
+                        ) : (
+                            <div className="agot-table-wrap">
+                                <table className="agot-table">
+                                    <thead>
+                                    <tr>
+                                        <th>이름</th>
+                                        <th>로그인 ID</th>
+                                        <th>소속 클럽</th>
+                                        <th>성별</th>
+                                        <th>권한/유형</th>
+                                        <th>오픈 랭킹</th>
+                                        <th>지역 랭킹</th>
                                     </tr>
-                                ))}
-                                </tbody>
-                            </table>
-                        </div>
-                    )}
-                </QueryState>
+                                    </thead>
+                                    <tbody>
+                                    {users.map((user) => (
+                                        <tr key={user.userId}>
+                                            <td>
+                                                <strong>{user.realName || "-"}</strong>
+                                            </td>
+                                            <td>{user.userName || "-"}</td>
+                                            <td>{user.clubName || "-"}</td>
+                                            <td>
+                                                {user.gender === "F"
+                                                    ? "여"
+                                                    : user.gender === "M"
+                                                        ? "남"
+                                                        : "-"}
+                                            </td>
+                                            <td>{user.userType || "-"}</td>
+                                            <td>{user.openRanking ?? "-"}</td>
+                                            <td>{user.regionRanking ?? "-"}</td>
+                                        </tr>
+                                    ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                        )}
+                    </QueryState>
+                )}
             </section>
         </div>
     );
