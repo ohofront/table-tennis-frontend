@@ -10,6 +10,7 @@ import { useDebounce } from "@/hooks/useDebounce";
 import { api, json, queryString } from "@/lib/api";
 import {
   DIVISION_OPTIONS,
+  OPEN_DIVISION_OPTIONS,
   downloadCsv,
   type MemberRequest,
   type MemberResponse,
@@ -20,6 +21,7 @@ interface MemberFormState {
   name: string;
   gender: "M" | "F";
   division: string;
+  openDivision: string;
   clubName: string;
   birthYear: string;
   isLocal: boolean;
@@ -31,12 +33,19 @@ const emptyMemberForm = (): MemberFormState => ({
   name: "",
   gender: "M",
   division: "6부",
+  openDivision: "",
   clubName: "AGOT",
   birthYear: "",
   isLocal: false,
   isHopeEligible: false,
   notes: "",
 });
+
+const hasDivisionOption = (value: string) =>
+  DIVISION_OPTIONS.some((option) => option.value === value);
+
+const hasOpenDivisionOption = (value: string) =>
+  OPEN_DIVISION_OPTIONS.some((option) => option.value === value);
 
 export function AgotMembers() {
   const queryClient = useQueryClient();
@@ -76,6 +85,7 @@ export function AgotMembers() {
       name: member.name,
       gender: member.gender === "F" ? "F" : "M",
       division: member.division || "6부",
+      openDivision: member.openDivision || "",
       clubName: member.clubName || "",
       birthYear: member.birthYear ? String(member.birthYear) : "",
       isLocal: Boolean(member.isLocal),
@@ -89,11 +99,12 @@ export function AgotMembers() {
   function handleExportCsv() {
     downloadCsv(
         `AGOT_선수명부_${new Date().toISOString().slice(0, 10)}.csv`,
-        ["이름", "성별", "부수", "소속 클럽", "출생연도", "관내", "희망부", "비고"],
+        ["이름", "성별", "관내부수", "오픈부수", "소속 클럽", "출생연도", "관내", "희망부", "비고"],
         members.map((member) => [
           member.name,
           member.gender === "F" ? "여" : "남",
           member.division,
+          member.openDivision || "-",
           member.clubName || "-",
           member.birthYear ? String(member.birthYear) : "-",
           member.isLocal ? "관내" : "-",
@@ -134,6 +145,7 @@ export function AgotMembers() {
       name: form.name.trim(),
       gender: form.gender,
       division: form.division,
+      openDivision: form.openDivision || null,
       clubName: form.clubName.trim() || undefined,
       birthYear: parsedYear,
       isLocal: form.isLocal,
@@ -195,7 +207,7 @@ export function AgotMembers() {
           <div>
             <h1>선수 명부 관리</h1>
             <p>
-              대회 참가 선수의 이름, 소속 클럽, 부수, 성별, 참가 자격을
+              대회 참가 선수의 이름, 소속 클럽, 관내부수, 오픈부수, 성별, 참가 자격을
               관리합니다.
             </p>
           </div>
@@ -282,7 +294,8 @@ export function AgotMembers() {
                     <tr>
                       <th>이름</th>
                       <th>성별</th>
-                      <th>부수</th>
+                      <th>관내부수</th>
+                      <th>오픈부수</th>
                       <th>소속 클럽</th>
                       <th>출생연도</th>
                       <th>관내</th>
@@ -298,6 +311,7 @@ export function AgotMembers() {
                           </td>
                           <td>{member.gender === "F" ? "여" : "남"}</td>
                           <td>{member.division}</td>
+                          <td>{member.openDivision || "-"}</td>
                           <td>{member.clubName || "-"}</td>
                           <td>{member.birthYear || "-"}</td>
                           <td>
@@ -393,7 +407,7 @@ export function AgotMembers() {
 
                 <div className="agot-select-grid" style={{ marginBottom: 14 }}>
                   <div className="field">
-                    <label htmlFor="m-division">부수</label>
+                    <label htmlFor="m-division">관내부수</label>
                     <select
                         id="m-division"
                         value={form.division}
@@ -401,6 +415,11 @@ export function AgotMembers() {
                             setForm({ ...form, division: e.target.value })
                         }
                     >
+                      {form.division && !hasDivisionOption(form.division) && (
+                          <option value={form.division}>
+                            {form.division} (기존 값)
+                          </option>
+                      )}
                       {DIVISION_OPTIONS.map((option) => (
                           <option key={option.value} value={option.value}>
                             {option.label}
@@ -409,6 +428,32 @@ export function AgotMembers() {
                     </select>
                   </div>
 
+                  <div className="field">
+                    <label htmlFor="m-open-division">오픈부수 (선택)</label>
+                    <select
+                        id="m-open-division"
+                        value={form.openDivision}
+                        onChange={(e) =>
+                            setForm({ ...form, openDivision: e.target.value })
+                        }
+                    >
+                      <option value="">미등록</option>
+                      {form.openDivision &&
+                          !hasOpenDivisionOption(form.openDivision) && (
+                              <option value={form.openDivision}>
+                                {form.openDivision} (기존 값)
+                              </option>
+                          )}
+                      {OPEN_DIVISION_OPTIONS.map((option) => (
+                          <option key={option.value} value={option.value}>
+                            {option.label}
+                          </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="agot-select-grid" style={{ marginBottom: 14 }}>
                   <div className="field">
                     <label htmlFor="m-club">소속 클럽</label>
                     <input
@@ -422,9 +467,7 @@ export function AgotMembers() {
                         placeholder="AGOT"
                     />
                   </div>
-                </div>
 
-                <div className="agot-select-grid" style={{ marginBottom: 14 }}>
                   <div className="field">
                     <label htmlFor="m-birth">출생연도</label>
                     <input
@@ -439,7 +482,9 @@ export function AgotMembers() {
                         placeholder="예: 1965"
                     />
                   </div>
+                </div>
 
+                <div className="agot-select-grid" style={{ marginBottom: 14 }}>
                   <div className="field">
                     <span>관내 해당</span>
                     <label className="agot-check-label">
@@ -453,9 +498,7 @@ export function AgotMembers() {
                       <span>관내 거주 / 직장 등의 자격</span>
                     </label>
                   </div>
-                </div>
 
-                <div className="agot-select-grid" style={{ marginBottom: 14 }}>
                   <div className="field">
                     <span>희망부 대상</span>
                     <label className="agot-check-label">
@@ -469,7 +512,9 @@ export function AgotMembers() {
                       <span>초보 및 출전 이력 확인</span>
                     </label>
                   </div>
+                </div>
 
+                <div className="agot-select-grid" style={{ marginBottom: 10 }}>
                   <div className="field">
                     <label htmlFor="m-notes">비고</label>
                     <input
@@ -482,6 +527,18 @@ export function AgotMembers() {
                     />
                   </div>
                 </div>
+
+                <p
+                    className="muted"
+                    style={{
+                      margin: "0 0 14px",
+                      fontSize: 12.5,
+                      lineHeight: 1.5,
+                    }}
+                >
+                  오픈 종목에는 오픈부수를 적용합니다. 미등록 시 관내부수가 적용되며,
+                  관내 종목에는 관내부수가 적용됩니다.
+                </p>
 
                 {error && (
                     <p className="alert" role="alert">

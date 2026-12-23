@@ -21,6 +21,26 @@ export interface EventCriterion {
 }
 
 export const DIVISION_OPTIONS = [
+  { value: "-3부", label: "-3부", ranking: -3 },
+  { value: "-2부", label: "-2부", ranking: -2 },
+  { value: "-1부", label: "-1부", ranking: -1 },
+  { value: "0부", label: "0부", ranking: 0 },
+  { value: "1부", label: "1부", ranking: 1 },
+  { value: "2부", label: "2부", ranking: 2 },
+  { value: "3부", label: "3부", ranking: 3 },
+  { value: "4부", label: "4부", ranking: 4 },
+  { value: "5부", label: "5부", ranking: 5 },
+  { value: "6부", label: "6부", ranking: 6 },
+  { value: "7부", label: "7부", ranking: 7 },
+  { value: "8부", label: "8부", ranking: 8 },
+  { value: "9부", label: "9부", ranking: 9 },
+  { value: "10부", label: "10부", ranking: 10 },
+  { value: "11부", label: "11부", ranking: 11 },
+  { value: "12부", label: "12부", ranking: 12 },
+  { value: "13부", label: "13부", ranking: 13 },
+] as const;
+
+export const OPEN_DIVISION_OPTIONS = [
   { value: "ACE", label: "ACE", ranking: 0 },
   { value: "1부", label: "1부", ranking: 1 },
   { value: "2부", label: "2부", ranking: 2 },
@@ -92,6 +112,7 @@ export interface MemberResponse {
   name: string;
   gender: "M" | "F" | string;
   division: string;
+  openDivision?: string | null;
   clubName?: string;
   birthYear?: number | null;
   isLocal?: boolean;
@@ -106,6 +127,7 @@ export interface MemberRequest {
   name: string;
   gender: "M" | "F";
   division: string;
+  openDivision?: string | null;
   clubName?: string;
   birthYear?: number;
   isLocal?: boolean;
@@ -134,6 +156,7 @@ export interface EntryMemberItem {
   name: string;
   gender: string;
   division: string;
+  openDivision?: string | null;
   clubName?: string;
   isLocal?: boolean;
 }

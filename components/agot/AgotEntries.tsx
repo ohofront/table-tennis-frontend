@@ -280,7 +280,8 @@ export function AgotEntries() {
           !kw ||
           m.name.toLowerCase().includes(kw) ||
           (m.clubName || "").toLowerCase().includes(kw) ||
-          m.division.toLowerCase().includes(kw),
+          m.division.toLowerCase().includes(kw) ||
+          (m.openDivision || "").toLowerCase().includes(kw),
       );
   }, [membersQuery.data, entries, memberKeyword]);
 
@@ -566,7 +567,8 @@ export function AgotEntries() {
                     <option value="">선수 선택</option>
                     {candidateMembers.map((m) => (
                       <option key={m.memberId} value={m.memberId}>
-                        {m.name} ({m.gender === "F" ? "여" : "남"} · {m.division} ·{" "}
+                        {m.name} ({m.gender === "F" ? "여" : "남"} · {m.division}
+                        {m.openDivision ? ` (오픈 ${m.openDivision})` : ""} ·{" "}
                         {m.clubName || "무소속"})
                       </option>
                     ))}
@@ -586,7 +588,9 @@ export function AgotEntries() {
                       .map((m) => (
                         <option key={m.memberId} value={m.memberId}>
                           {m.name} ({m.gender === "F" ? "여" : "남"} ·{" "}
-                          {m.division} · {m.clubName || "무소속"})
+                          {m.division}
+                          {m.openDivision ? ` (오픈 ${m.openDivision})` : ""} ·{" "}
+                          {m.clubName || "무소속"})
                         </option>
                       ))}
                   </select>
@@ -626,7 +630,8 @@ export function AgotEntries() {
                           <th>선택</th>
                           <th>이름</th>
                           <th>성별</th>
-                          <th>부수</th>
+                          <th>관내부수</th>
+                          <th>오픈부수</th>
                           <th>소속</th>
                           <th>관내</th>
                         </tr>
@@ -659,6 +664,7 @@ export function AgotEntries() {
                               </td>
                               <td>{m.gender === "F" ? "여" : "남"}</td>
                               <td>{m.division}</td>
+                              <td>{m.openDivision || "-"}</td>
                               <td>{m.clubName || "-"}</td>
                               <td>{m.isLocal ? "관내" : "-"}</td>
                             </tr>
