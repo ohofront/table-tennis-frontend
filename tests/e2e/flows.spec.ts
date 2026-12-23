@@ -247,6 +247,68 @@ async function backend(page: Page, role: "ADMIN" | "USER" | null = null) {
     if (path.startsWith("/players/") && path.endsWith("/matches"))
       return send([match]);
     if (path === "/rankings") return send([players[1], players[0], players[2]]);
+    if (path === "/members") {
+      const kw = (url.searchParams.get("keyword") ?? "").trim();
+      const memberRows = players
+        .map((p, idx) => ({
+          memberId: idx + 1,
+          name: p.name,
+          gender: p.gender,
+          division: "6부",
+          clubName: p.club,
+          birthYear: 1985,
+          isLocal: true,
+          isHopeEligible: false,
+        }))
+        .filter((m) => !kw || m.name.includes(kw) || m.clubName.includes(kw));
+      return send(memberRows);
+    }
+    if (path === "/event-criteria")
+      return send([
+        {
+          criteriaId: 1,
+          category: "SINGLES",
+          categoryLabel: "개인단식",
+          name: "남자6부(오픈)",
+          regionScope: "OPEN",
+          divisionRange: "6부",
+          description: "서울시 대회 6부 동호인",
+          displayOrder: 1,
+        },
+      ]);
+    if (path === "/tournaments/2026/t1/summary")
+      return send({
+        tournamentYear: 2026,
+        tournamentId: 1,
+        tournamentName: "가을 정기 탁구대회",
+        startDate: "2026-09-05",
+        region: "마포구",
+        location: "포항체육관",
+        memberCount: 3,
+        entryCount: 3,
+        competitionCount: 1,
+        totalMatches: 1,
+        completedMatches: 0,
+        progressRate: 0,
+        competitions: [
+          {
+            competitionId: 1,
+            competitionName: "가을 정기전 예선",
+            eventType: "SINGLES",
+            entryCount: 3,
+            totalMatches: 1,
+            completedMatches: 0,
+            progressRate: 0,
+            status: "SCHEDULED",
+          },
+        ],
+        pipeline: {
+          memberRegistered: 3,
+          entriesRegistered: 3,
+          drawsGenerated: 1,
+          resultsCompleted: 0,
+        },
+      });
     if (path === "/tournaments/2026/t1/competitions")
       return send([
         {
@@ -257,6 +319,19 @@ async function backend(page: Page, role: "ADMIN" | "USER" | null = null) {
         },
       ]);
     if (path === "/tournaments/2026/t1/participants") return send(players);
+    if (path === "/competitions/c1/entries") return send([]);
+    if (path === "/competitions/c1/draw")
+      return send({
+        competitionId: 1,
+        competitionName: "가을 정기전 예선",
+        hasDraw: false,
+        attendedEntryCount: 0,
+        groups: [],
+        knockout: [],
+      });
+    if (path === "/competitions/c1/standings") return send({ groups: [] });
+    if (path === "/competitions/c1/awards")
+      return send({ competitionId: 1, confirmed: false, awards: [] });
     if (path === "/competitions/c1/matches") return send([match]);
     if (path === "/competitions/c1/groups") return send([]);
     if (path === "/competitions/c1")
@@ -398,7 +473,7 @@ test("회원 검색, 수정 모달 및 랭킹 차트 모달", async ({ page }) =
   const requests = await backend(page);
   await page.goto("/players");
   await page.getByLabel("선수 이름 검색").fill("김철수");
-  await expect.poll(() => requests.some((r) => r.path === "/users")).toBe(true);
+  await expect.poll(() => requests.some((r) => r.path === "/members")).toBe(true);
   await expect(page.locator("tbody tr")).toHaveCount(1);
   await page.getByRole("button", { name: "수정" }).first().click();
   await expect(page.getByRole("dialog")).toBeVisible();
