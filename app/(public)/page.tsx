@@ -1,4 +1,5 @@
-import { Dashboard } from "@/components/screens/Dashboard";
-export default function Page() {
-  return <Dashboard />;
+import { AgotDashboard } from "@/components/agot/AgotDashboard";
+
+export default function HomePage() {
+  return <AgotDashboard />;
 }

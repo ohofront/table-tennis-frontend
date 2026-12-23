@@ -1,4 +1,5 @@
-import { Players } from "@/components/screens/Players";
-export default function Page() {
-  return <Players />;
+import { AgotMembers } from "@/components/agot/AgotMembers";
+
+export default function PlayersPage() {
+  return <AgotMembers />;
 }
