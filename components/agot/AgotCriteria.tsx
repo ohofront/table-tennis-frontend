@@ -1,20 +1,23 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useState } from "react";
+import { useList } from "@/hooks/useApi";
+import { queryString } from "@/lib/api";
 import {
   COMMON_CRITERIA_RULES,
-  EVENT_CRITERIA,
-  type AgotEventCategory,
+  type EventCriteriaResponse,
 } from "@/lib/agotData";
+import { QueryState } from "@/components/common/QueryState";
 
 export function AgotCriteria() {
   const [categoryFilter, setCategoryFilter] = useState<
-    "ALL" | AgotEventCategory
-  >("ALL");
+    "" | "SINGLES" | "DOUBLES" | "MIXED_DOUBLES"
+  >("");
 
-  const filtered = useMemo(() => {
-    if (categoryFilter === "ALL") return EVENT_CRITERIA;
-    return EVENT_CRITERIA.filter((c) => c.category === categoryFilter);
-  }, [categoryFilter]);
+  const criteriaPath = `/event-criteria${queryString({
+    category: categoryFilter || undefined,
+  })}`;
+  const criteriaQuery = useList<EventCriteriaResponse>(criteriaPath);
+  const items = criteriaQuery.data ?? [];
 
   return (
     <div>
@@ -32,7 +35,7 @@ export function AgotCriteria() {
 
       <section className="agot-card">
         <div className="agot-card-header">
-          <h2>종목별 기준 {filtered.length}개</h2>
+          <h2>종목별 기준 {items.length}개</h2>
         </div>
 
         <div className="field" style={{ maxWidth: 320, marginBottom: 16 }}>
@@ -41,50 +44,59 @@ export function AgotCriteria() {
             id="criteria-category"
             value={categoryFilter}
             onChange={(e) =>
-              setCategoryFilter(e.target.value as "ALL" | AgotEventCategory)
+              setCategoryFilter(
+                e.target.value as "" | "SINGLES" | "DOUBLES" | "MIXED_DOUBLES",
+              )
             }
           >
-            <option value="ALL">전체</option>
-            <option value="개인단식">개인단식</option>
-            <option value="개인복식">개인복식</option>
-            <option value="혼합복식">혼합복식</option>
+            <option value="">전체</option>
+            <option value="SINGLES">개인단식</option>
+            <option value="DOUBLES">개인복식</option>
+            <option value="MIXED_DOUBLES">혼합복식</option>
           </select>
         </div>
 
-        <div className="agot-table-wrap">
-          <table className="agot-table">
-            <thead>
-              <tr>
-                <th>유형</th>
-                <th>종목</th>
-                <th>지역</th>
-                <th>부수 / 합계</th>
-                <th>참가 기준 및 특이사항</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.map((item) => (
-                <tr key={item.id}>
-                  <td>{item.category}</td>
-                  <td>
-                    <strong>{item.name}</strong>
-                  </td>
-                  <td>
-                    <span
-                      className={`agot-pill ${
-                        item.region === "관내" ? "teal" : ""
-                      }`}
-                    >
-                      {item.region}
-                    </span>
-                  </td>
-                  <td>{item.divisionRange}</td>
-                  <td>{item.description}</td>
+        <QueryState
+          pending={criteriaQuery.isPending}
+          error={criteriaQuery.error}
+          empty={!items.length}
+          retry={() => criteriaQuery.refetch()}
+        >
+          <div className="agot-table-wrap">
+            <table className="agot-table">
+              <thead>
+                <tr>
+                  <th>유형</th>
+                  <th>종목</th>
+                  <th>지역</th>
+                  <th>부수 / 합계</th>
+                  <th>참가 기준 및 특이사항</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {items.map((item) => {
+                  const isLocal = item.regionScope === "LOCAL";
+                  const regionLabel = isLocal ? "관내" : "오픈";
+                  return (
+                    <tr key={item.criteriaId}>
+                      <td>{item.categoryLabel}</td>
+                      <td>
+                        <strong>{item.name}</strong>
+                      </td>
+                      <td>
+                        <span className={`agot-pill ${isLocal ? "teal" : ""}`}>
+                          {regionLabel}
+                        </span>
+                      </td>
+                      <td>{item.divisionRange}</td>
+                      <td>{item.description}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </QueryState>
       </section>
 
       <section className="agot-card">

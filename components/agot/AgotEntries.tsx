@@ -1,22 +1,18 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { useList } from "@/hooks/useApi";
 import { api, json } from "@/lib/api";
-import type { Player } from "@/lib/types";
 import { useActiveTournament } from "@/store/agot";
 import {
   EVENT_CRITERIA,
   findCriterionByName,
-  normalizeAgotParticipant,
-  rankingToDivisionLabel,
+  type EntryResponse,
+  type EventCriteriaResponse,
+  type MemberResponse,
 } from "@/lib/agotData";
-import { normalizePlayer } from "@/components/screens/Players";
-import {
-  PendingApiBanner,
-  TournamentCompetitionBar,
-} from "@/components/agot/TournamentCompetitionBar";
+import { TournamentCompetitionBar } from "@/components/agot/TournamentCompetitionBar";
 import { QueryState } from "@/components/common/QueryState";
 import { Modal } from "@/components/common/Modal";
 import { useAuth } from "@/store/auth";
@@ -35,52 +31,49 @@ export function AgotEntries() {
     selectCompetition,
   } = useActiveTournament(true);
 
-  const usersQuery = useList<Player>("/users");
-  const participantsPath = activeTournament
-    ? `/tournaments/${activeTournament.year}/${activeTournament.tournamentId}/participants`
-    : "";
-  const participantsQuery = useList<Record<string, unknown>>(
-    participantsPath,
-    Boolean(activeTournament),
-  );
+  const criteriaQuery = useList<EventCriteriaResponse>("/event-criteria");
+  const membersQuery = useList<MemberResponse>("/members?size=200&sort=name,asc");
+
+  const compId = activeCompetition?.competitionId ?? "";
+  const entriesPath = compId ? `/competitions/${compId}/entries` : "";
+  const entriesQuery = useList<EntryResponse>(entriesPath, Boolean(compId));
+  const entries = useMemo(() => entriesQuery.data ?? [], [entriesQuery.data]);
+
+  const criteriaList = useMemo(() => {
+    if (criteriaQuery.data && criteriaQuery.data.length > 0) {
+      return criteriaQuery.data;
+    }
+    return EVENT_CRITERIA.map((c, idx) => ({
+      criteriaId: c.id,
+      category: c.categoryCode,
+      categoryLabel: c.category,
+      name: c.name,
+      regionScope: c.region === "관내" ? "LOCAL" : "OPEN",
+      divisionRange: c.divisionRange,
+      description: c.description,
+      displayOrder: idx + 1,
+    }));
+  }, [criteriaQuery.data]);
 
   const [isAddEventOpen, setIsAddEventOpen] = useState(false);
-  const [selectedCriterionId, setSelectedCriterionId] = useState<number>(
-    EVENT_CRITERIA[0].id,
-  );
-  const [isAddPlayerOpen, setIsAddPlayerOpen] = useState(false);
-  const [playerKeyword, setPlayerKeyword] = useState("");
-  const [selectedUserIds, setSelectedUserIds] = useState<string[]>([]);
+  const [selectedCriterionId, setSelectedCriterionId] = useState<number>(1);
+  const [isAddEntryOpen, setIsAddEntryOpen] = useState(false);
+  const [memberKeyword, setMemberKeyword] = useState("");
+  const [selectedMemberIds, setSelectedMemberIds] = useState<number[]>([]);
+  const [pairFirstId, setPairFirstId] = useState<string>("");
+  const [pairSecondId, setPairSecondId] = useState<string>("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [feedback, setFeedback] = useState("");
 
-  const usersById = useMemo(() => {
-    const map = new Map<string, Player>();
-    for (const u of usersQuery.data ?? []) {
-      const norm = normalizePlayer(u);
-      map.set(norm.userId, norm);
+  useEffect(() => {
+    if (criteriaList.length > 0 && !criteriaList.some((c) => c.criteriaId === selectedCriterionId)) {
+      setSelectedCriterionId(criteriaList[0].criteriaId);
     }
-    return map;
-  }, [usersQuery.data]);
-
-  const allParticipants = useMemo(
-    () =>
-      (participantsQuery.data ?? []).map((p) =>
-        normalizeAgotParticipant(p, usersById),
-      ),
-    [participantsQuery.data, usersById],
-  );
-
-  const entries = useMemo(() => {
-    if (!activeCompetition) return [];
-    return allParticipants.filter(
-      (p) => !p.divisionField || p.divisionField === activeCompetition.name,
-    );
-  }, [allParticipants, activeCompetition]);
+  }, [criteriaList, selectedCriterionId]);
 
   const attendedCount = useMemo(
-    () => entries.filter((e) => !e.notes.includes("[미출석]")).length,
+    () => entries.filter((e) => e.attended).length,
     [entries],
   );
 
@@ -97,31 +90,28 @@ export function AgotEntries() {
       return;
     }
     const criterion =
-      EVENT_CRITERIA.find((c) => c.id === selectedCriterionId) ??
-      EVENT_CRITERIA[0];
+      criteriaList.find((c) => c.criteriaId === selectedCriterionId) ??
+      criteriaList[0];
 
     setBusy(true);
     setError("");
     setFeedback("");
     try {
-      const created = await api<{ id?: number | string; competitionId?: number | string }>(
+      const created = await api<{
+        id?: number | string;
+        competitionId?: number | string;
+      }>(
         `/tournaments/${activeTournament.year}/${activeTournament.tournamentId}/competitions`,
         json("POST", {
-          competitionName: criterion.name,
-          competitionType: "GROUP_STAGE",
-          matchFormat: criterion.matchFormat,
+          criteriaId: criterion.criteriaId,
           competitionOrder: competitions.length + 1,
+          competitionType: "GROUP_STAGE",
           hasGroups: "Y",
           playersPerGroup: 5,
-          description: criterion.description,
           status: "SCHEDULED",
         }),
       );
-      await queryClient.invalidateQueries({
-        queryKey: [
-          `/tournaments/${activeTournament.year}/${activeTournament.tournamentId}/competitions`,
-        ],
-      });
+      await queryClient.invalidateQueries();
       const newId = created?.competitionId ?? created?.id;
       if (newId) selectCompetition(String(newId));
       setFeedback(`'${criterion.name}' 종목이 추가되었습니다.`);
@@ -148,11 +138,7 @@ export function AgotEntries() {
         `/competitions/${activeCompetition.competitionId}`,
         json("DELETE"),
       );
-      await queryClient.invalidateQueries({
-        queryKey: [
-          `/tournaments/${activeTournament.year}/${activeTournament.tournamentId}/competitions`,
-        ],
-      });
+      await queryClient.invalidateQueries();
       setFeedback(`'${activeCompetition.name}' 종목이 삭제되었습니다.`);
     } catch (err) {
       setError((err as Error).message || "종목 삭제에 실패했습니다.");
@@ -161,116 +147,142 @@ export function AgotEntries() {
     }
   }
 
-  async function handleAddParticipants(e: React.FormEvent) {
+  async function handleAddEntries(e: React.FormEvent) {
     e.preventDefault();
-    if (!activeTournament || !activeCompetition) return;
+    if (!activeCompetition) return;
     if (!isAdmin) {
       setError("관리자(ADMIN) 로그인 후 참가자를 추가할 수 있습니다.");
       return;
     }
-    if (!selectedUserIds.length) {
-      setError("추가할 선수를 1명 이상 선택해주세요.");
-      return;
-    }
+
     setBusy(true);
     setError("");
     setFeedback("");
     try {
-      for (const uid of selectedUserIds) {
+      if (activeCompetition.isDoubles) {
+        const id1 = Number(pairFirstId);
+        const id2 = Number(pairSecondId);
+        if (!id1 || !id2) {
+          setError("복식 종목은 선수 1과 선수 2를 모두 선택해야 합니다.");
+          setBusy(false);
+          return;
+        }
+        if (id1 === id2) {
+          setError("복식 파트너로 서로 다른 선수를 선택해주세요.");
+          setBusy(false);
+          return;
+        }
         await api(
-          `/tournaments/${activeTournament.year}/${activeTournament.tournamentId}/participants`,
+          `/competitions/${activeCompetition.competitionId}/entries`,
           json("POST", {
-            userId: Number(uid),
-            division: activeCompetition.name,
-            status: "ACTIVE",
+            memberIds: [id1, id2],
+            attended: true,
           }),
         );
+        setFeedback("복식 참가팀이 등록되었습니다.");
+        setPairFirstId("");
+        setPairSecondId("");
+      } else {
+        if (!selectedMemberIds.length) {
+          setError("추가할 회원을 1명 이상 선택해주세요.");
+          setBusy(false);
+          return;
+        }
+        for (const mid of selectedMemberIds) {
+          await api(
+            `/competitions/${activeCompetition.competitionId}/entries`,
+            json("POST", {
+              memberIds: [mid],
+              attended: true,
+            }),
+          );
+        }
+        setFeedback(`${selectedMemberIds.length}명의 참가자가 등록되었습니다.`);
+        setSelectedMemberIds([]);
       }
-      await queryClient.invalidateQueries({ queryKey: [participantsPath] });
-      setFeedback(`${selectedUserIds.length}명의 참가자가 등록되었습니다.`);
-      setSelectedUserIds([]);
-      setIsAddPlayerOpen(false);
+      await queryClient.invalidateQueries();
+      setIsAddEntryOpen(false);
     } catch (err) {
-      setError((err as Error).message || "참가자 추가에 실패했습니다.");
+      setError((err as Error).message || "참가 등록에 실패했습니다.");
     } finally {
       setBusy(false);
     }
   }
 
-  async function handleToggleAttendance(
-    participantId: string,
-    userId: string,
-    currentNotes: string,
-    divisionField: string,
-  ) {
-    if (!activeTournament || !isAdmin) return;
-    const isCurrentlyAttended = !currentNotes.includes("[미출석]");
-    const nextNotes = isCurrentlyAttended
-      ? `${currentNotes.replace(/\[미출석\]/g, "").trim()} [미출석]`.trim()
-      : currentNotes.replace(/\[미출석\]/g, "").trim();
-
+  async function handleToggleAttendance(entry: EntryResponse) {
+    if (!activeCompetition || !isAdmin) return;
+    setError("");
     try {
       await api(
-        `/tournaments/${activeTournament.year}/${activeTournament.tournamentId}/participants/${participantId}`,
-        json("PUT", {
-          userId: Number(userId),
-          division: divisionField || activeCompetition?.name || undefined,
-          notes: nextNotes || undefined,
-          status: "ACTIVE",
-        }),
+        `/competitions/${activeCompetition.competitionId}/entries/${entry.entryId}`,
+        json("PATCH", { attended: !entry.attended }),
       );
-      await queryClient.invalidateQueries({ queryKey: [participantsPath] });
+      await queryClient.invalidateQueries({ queryKey: [entriesPath] });
+      await queryClient.invalidateQueries({
+        queryKey: [`/competitions/${activeCompetition.competitionId}/draw`],
+      });
     } catch (err) {
       setError((err as Error).message || "출석 상태 변경에 실패했습니다.");
     }
   }
 
-  async function handleRemoveParticipant(participantId: string, name: string) {
-    if (!activeTournament) return;
+  async function handleToggleEligibility(entry: EntryResponse) {
+    if (!activeCompetition || !isAdmin) return;
+    const nextStatus =
+      entry.eligibilityStatus === "WARNING" ? "CONFIRMED" : "WARNING";
+    setError("");
+    try {
+      await api(
+        `/competitions/${activeCompetition.competitionId}/entries/${entry.entryId}`,
+        json("PATCH", { eligibilityStatus: nextStatus }),
+      );
+      await queryClient.invalidateQueries({ queryKey: [entriesPath] });
+    } catch (err) {
+      setError((err as Error).message || "자격 상태 변경에 실패했습니다.");
+    }
+  }
+
+  async function handleRemoveEntry(entry: EntryResponse) {
+    if (!activeCompetition) return;
     if (!isAdmin) {
       setError("관리자(ADMIN) 로그인 후 참가자를 삭제할 수 있습니다.");
       return;
     }
-    if (!confirm(`'${name}' 참가자를 목록에서 삭제하시겠습니까?`)) return;
+    if (!confirm(`'${entry.displayName}' 참가팀을 삭제하시겠습니까?`)) return;
     setBusy(true);
     setError("");
     try {
       await api(
-        `/tournaments/${activeTournament.year}/${activeTournament.tournamentId}/participants/${participantId}`,
+        `/competitions/${activeCompetition.competitionId}/entries/${entry.entryId}`,
         json("DELETE"),
       );
-      await queryClient.invalidateQueries({ queryKey: [participantsPath] });
-      setFeedback(`'${name}' 참가자가 삭제되었습니다.`);
+      await queryClient.invalidateQueries();
+      setFeedback(`'${entry.displayName}' 참가팀이 삭제되었습니다.`);
     } catch (err) {
-      setError((err as Error).message || "참가자 삭제에 실패했습니다.");
+      setError((err as Error).message || "참가 삭제에 실패했습니다.");
     } finally {
       setBusy(false);
     }
   }
 
-  const candidateUsers = useMemo(() => {
-    const existingIds = new Set(entries.map((e) => e.userId));
-    const kw = playerKeyword.trim().toLowerCase();
-    return (usersQuery.data ?? [])
-      .map((u) => {
-        const raw = u as unknown as Record<string, unknown>;
-        const norm = normalizePlayer(u);
-        return {
-          ...norm,
-          divisionLabel: rankingToDivisionLabel(
-            typeof raw.openRanking === "number" ? raw.openRanking : undefined,
-            norm.openDivision,
-          ),
-        };
-      })
-      .filter((u) => !existingIds.has(u.userId))
+  const candidateMembers = useMemo(() => {
+    const existingMemberIds = new Set<number>();
+    for (const entry of entries) {
+      for (const m of entry.members ?? []) {
+        existingMemberIds.add(m.memberId);
+      }
+    }
+    const kw = memberKeyword.trim().toLowerCase();
+    return (membersQuery.data ?? [])
+      .filter((m) => !existingMemberIds.has(m.memberId))
       .filter(
-        (u) =>
+        (m) =>
           !kw ||
-          u.name.toLowerCase().includes(kw) ||
-          u.club.toLowerCase().includes(kw),
+          m.name.toLowerCase().includes(kw) ||
+          (m.clubName || "").toLowerCase().includes(kw) ||
+          m.division.toLowerCase().includes(kw),
       );
-  }, [usersQuery.data, entries, playerKeyword]);
+  }, [membersQuery.data, entries, memberKeyword]);
 
   return (
     <div>
@@ -294,17 +306,12 @@ export function AgotEntries() {
         </div>
       </div>
 
-      <PendingApiBanner
-        endpoint="GET·POST·PATCH /api/v1/competitions/{id}/entries"
-        description="종목 추가/삭제 및 참가자 배정(division 기준)은 연동되어 있으며, 복식 2인 페어 엔트리·자동 자격 검증 전용 API는 백엔드 추가 예정입니다."
-      />
-
       {feedback && (
         <div className="agot-notice-box" role="status" style={{ marginBottom: 14 }}>
           {feedback}
         </div>
       )}
-      {error && !isAddEventOpen && !isAddPlayerOpen && (
+      {error && !isAddEventOpen && !isAddEntryOpen && (
         <p className="alert" role="alert">
           {error}
         </p>
@@ -335,9 +342,7 @@ export function AgotEntries() {
                   {activeCompetition.categoryLabel}
                 </span>
                 <span className="agot-pill teal">{entries.length}팀 등록</span>
-                <span className="agot-pill blue">
-                  {attendedCount}팀 출석
-                </span>
+                <span className="agot-pill blue">{attendedCount}팀 출석</span>
               </div>
             </>
           )}
@@ -353,8 +358,10 @@ export function AgotEntries() {
                 disabled={!activeCompetition}
                 onClick={() => {
                   setError("");
-                  setSelectedUserIds([]);
-                  setIsAddPlayerOpen(true);
+                  setSelectedMemberIds([]);
+                  setPairFirstId("");
+                  setPairSecondId("");
+                  setIsAddEntryOpen(true);
                 }}
               >
                 + 참가자 추가
@@ -375,10 +382,12 @@ export function AgotEntries() {
               우측 상단의 <strong>+ 종목 추가</strong> 버튼을 눌러 대회 운영 종목을 먼저
               추가해주세요.
             </div>
+          ) : entriesQuery.isPending ? (
+            <div className="empty">참가 명단을 불러오는 중입니다…</div>
           ) : entries.length === 0 ? (
             <div className="agot-notice-box">
               이 종목에 등록된 참가자가 없습니다. <strong>+ 참가자 추가</strong> 버튼으로
-              선수를 배정하세요.
+              회원(또는 복식팀)을 배정하세요.
             </div>
           ) : (
             <div className="agot-table-wrap">
@@ -396,33 +405,51 @@ export function AgotEntries() {
                 </thead>
                 <tbody>
                   {entries.map((entry, index) => {
-                    const attended = !entry.notes.includes("[미출석]");
+                    const isWarning = entry.eligibilityStatus === "WARNING";
                     return (
-                      <tr key={entry.participantId}>
-                        <td>{index + 1}</td>
+                      <tr key={entry.entryId}>
+                        <td>{entry.entryNo || index + 1}</td>
                         <td>
-                          <strong>{entry.name}</strong>
+                          <strong>{entry.displayName}</strong>
                         </td>
-                        <td>{entry.divisionLabel}</td>
-                        <td>{entry.club}</td>
+                        <td>{entry.divisionLabel || "-"}</td>
+                        <td>{entry.clubLabel || "-"}</td>
                         <td>
-                          <span className="agot-pill teal">확인</span>
+                          <div>
+                            <button
+                              type="button"
+                              disabled={!isAdmin}
+                              title={
+                                entry.eligibilityMessage ||
+                                (isAdmin ? "클릭하여 자격 확인 상태 전환" : undefined)
+                              }
+                              onClick={() => void handleToggleEligibility(entry)}
+                              className={`agot-pill ${
+                                isWarning ? "amber" : "teal"
+                              }`}
+                              style={{ border: "none" }}
+                            >
+                              {isWarning ? "확인 필요" : "확인"}
+                            </button>
+                            {entry.eligibilityMessage && (
+                              <span className="agot-table-sub">
+                                {entry.eligibilityMessage}
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td>
                           <label className="inline-flex items-center gap-1.5 cursor-pointer text-xs font-semibold">
                             <input
                               type="checkbox"
-                              checked={attended}
+                              checked={entry.attended}
                               disabled={!isAdmin}
-                              style={{ width: 15, height: 15, accentColor: "#0f766e" }}
-                              onChange={() =>
-                                void handleToggleAttendance(
-                                  entry.participantId,
-                                  entry.userId,
-                                  entry.notes,
-                                  entry.divisionField,
-                                )
-                              }
+                              style={{
+                                width: 15,
+                                height: 15,
+                                accentColor: "#0f766e",
+                              }}
+                              onChange={() => void handleToggleAttendance(entry)}
                             />
                             <span>출석</span>
                           </label>
@@ -432,12 +459,7 @@ export function AgotEntries() {
                             type="button"
                             className="agot-btn sm danger-outline"
                             disabled={busy}
-                            onClick={() =>
-                              void handleRemoveParticipant(
-                                entry.participantId,
-                                entry.name,
-                              )
-                            }
+                            onClick={() => void handleRemoveEntry(entry)}
                           >
                             삭제
                           </button>
@@ -477,9 +499,9 @@ export function AgotEntries() {
                 value={selectedCriterionId}
                 onChange={(e) => setSelectedCriterionId(Number(e.target.value))}
               >
-                {EVENT_CRITERIA.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.category} · {c.name}
+                {criteriaList.map((c) => (
+                  <option key={c.criteriaId} value={c.criteriaId}>
+                    {c.categoryLabel} · {c.name}
                   </option>
                 ))}
               </select>
@@ -508,83 +530,146 @@ export function AgotEntries() {
         </Modal>
       )}
 
-      {/* 참가자 추가 모달 */}
-      {isAddPlayerOpen && (
+      {/* 참가자 / 복식팀 추가 모달 */}
+      {isAddEntryOpen && activeCompetition && (
         <Modal
           titleId="agot-add-player-title"
           wide
-          onClose={() => setIsAddPlayerOpen(false)}
+          onClose={() => setIsAddEntryOpen(false)}
         >
           <div className="agot-modal-header">
             <h2 id="agot-add-player-title">
-              참가자 추가 — {activeCompetition?.name}
+              {activeCompetition.isDoubles ? "복식 참가팀 추가" : "참가자 추가"} —{" "}
+              {activeCompetition.name}
             </h2>
             <button
               type="button"
               className="agot-modal-close"
               aria-label="닫기"
-              onClick={() => setIsAddPlayerOpen(false)}
+              onClick={() => setIsAddEntryOpen(false)}
             >
               ×
             </button>
           </div>
-          <form onSubmit={handleAddParticipants}>
-            <div className="field">
-              <label htmlFor="candidate-search">선수 검색</label>
-              <input
-                id="candidate-search"
-                type="text"
-                value={playerKeyword}
-                onChange={(e) => setPlayerKeyword(e.target.value)}
-                placeholder="이름 또는 소속 입력"
-              />
-            </div>
 
-            <div
-              className="agot-table-wrap"
-              style={{ maxHeight: 280, overflowY: "auto", border: "1px solid #e2e8f0", borderRadius: 8 }}
-            >
-              <table className="agot-table">
-                <thead>
-                  <tr>
-                    <th>선택</th>
-                    <th>이름</th>
-                    <th>성별</th>
-                    <th>부수</th>
-                    <th>소속</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {candidateUsers.map((u) => {
-                    const checked = selectedUserIds.includes(u.userId);
-                    return (
-                      <tr key={u.userId}>
-                        <td>
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            style={{ width: 16, height: 16, accentColor: "#0f766e" }}
-                            onChange={(e) => {
-                              setSelectedUserIds((prev) =>
-                                e.target.checked
-                                  ? [...prev, u.userId]
-                                  : prev.filter((id) => id !== u.userId),
-                              );
-                            }}
-                          />
-                        </td>
-                        <td>
-                          <strong>{u.name}</strong>
-                        </td>
-                        <td>{u.gender === "F" ? "여" : "남"}</td>
-                        <td>{u.divisionLabel}</td>
-                        <td>{u.club || "-"}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+          <form onSubmit={handleAddEntries}>
+            {activeCompetition.isDoubles ? (
+              <div className="agot-select-grid" style={{ marginBottom: 14 }}>
+                <div className="field">
+                  <label htmlFor="pair-first">선수 1 *</label>
+                  <select
+                    id="pair-first"
+                    value={pairFirstId}
+                    onChange={(e) => setPairFirstId(e.target.value)}
+                    required
+                  >
+                    <option value="">선수 선택</option>
+                    {candidateMembers.map((m) => (
+                      <option key={m.memberId} value={m.memberId}>
+                        {m.name} ({m.gender === "F" ? "여" : "남"} · {m.division} ·{" "}
+                        {m.clubName || "무소속"})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field">
+                  <label htmlFor="pair-second">선수 2 *</label>
+                  <select
+                    id="pair-second"
+                    value={pairSecondId}
+                    onChange={(e) => setPairSecondId(e.target.value)}
+                    required
+                  >
+                    <option value="">파트너 선택</option>
+                    {candidateMembers
+                      .filter((m) => String(m.memberId) !== pairFirstId)
+                      .map((m) => (
+                        <option key={m.memberId} value={m.memberId}>
+                          {m.name} ({m.gender === "F" ? "여" : "남"} ·{" "}
+                          {m.division} · {m.clubName || "무소속"})
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="field">
+                  <label htmlFor="candidate-search">회원 검색</label>
+                  <input
+                    id="candidate-search"
+                    type="text"
+                    value={memberKeyword}
+                    onChange={(e) => setMemberKeyword(e.target.value)}
+                    placeholder="이름, 소속 또는 부수 입력"
+                  />
+                </div>
+
+                {candidateMembers.length === 0 ? (
+                  <div className="agot-notice-box">
+                    추가 가능한 회원이 없습니다. 먼저 <strong>회원 및 선수 관리</strong>{" "}
+                    메뉴에서 회원을 등록해주세요.
+                  </div>
+                ) : (
+                  <div
+                    className="agot-table-wrap"
+                    style={{
+                      maxHeight: 280,
+                      overflowY: "auto",
+                      border: "1px solid #e2e8f0",
+                      borderRadius: 8,
+                    }}
+                  >
+                    <table className="agot-table">
+                      <thead>
+                        <tr>
+                          <th>선택</th>
+                          <th>이름</th>
+                          <th>성별</th>
+                          <th>부수</th>
+                          <th>소속</th>
+                          <th>관내</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {candidateMembers.map((m) => {
+                          const checked = selectedMemberIds.includes(m.memberId);
+                          return (
+                            <tr key={m.memberId}>
+                              <td>
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  style={{
+                                    width: 16,
+                                    height: 16,
+                                    accentColor: "#0f766e",
+                                  }}
+                                  onChange={(e) => {
+                                    setSelectedMemberIds((prev) =>
+                                      e.target.checked
+                                        ? [...prev, m.memberId]
+                                        : prev.filter((id) => id !== m.memberId),
+                                    );
+                                  }}
+                                />
+                              </td>
+                              <td>
+                                <strong>{m.name}</strong>
+                              </td>
+                              <td>{m.gender === "F" ? "여" : "남"}</td>
+                              <td>{m.division}</td>
+                              <td>{m.clubName || "-"}</td>
+                              <td>{m.isLocal ? "관내" : "-"}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </>
+            )}
 
             {error && (
               <p className="alert" role="alert">
@@ -595,14 +680,16 @@ export function AgotEntries() {
               <button
                 type="button"
                 className="agot-btn"
-                onClick={() => setIsAddPlayerOpen(false)}
+                onClick={() => setIsAddEntryOpen(false)}
               >
                 취소
               </button>
               <button type="submit" className="agot-btn primary" disabled={busy}>
                 {busy
                   ? "등록 중…"
-                  : `선택 참가자 추가 (${selectedUserIds.length}명)`}
+                  : activeCompetition.isDoubles
+                    ? "복식팀 추가"
+                    : `선택 참가자 추가 (${selectedMemberIds.length}명)`}
               </button>
             </div>
           </form>

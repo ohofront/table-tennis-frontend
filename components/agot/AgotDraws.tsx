@@ -1,17 +1,12 @@
 "use client";
 import Link from "next/link";
-import { useMemo, useState } from "react";
-import { useQueries, useQueryClient } from "@tanstack/react-query";
-import { useList } from "@/hooks/useApi";
-import { api, json, list } from "@/lib/api";
-import type { Group, Match, Player } from "@/lib/types";
+import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useApi } from "@/hooks/useApi";
+import { ApiError, api, json } from "@/lib/api";
 import { useActiveTournament } from "@/store/agot";
-import { normalizeAgotParticipant } from "@/lib/agotData";
-import { normalizePlayer } from "@/components/screens/Players";
-import {
-  PendingApiBanner,
-  TournamentCompetitionBar,
-} from "@/components/agot/TournamentCompetitionBar";
+import type { DrawFormatCode, DrawResponse } from "@/lib/agotData";
+import { TournamentCompetitionBar } from "@/components/agot/TournamentCompetitionBar";
 import { QueryState } from "@/components/common/QueryState";
 import { useAuth } from "@/store/auth";
 
@@ -29,9 +24,12 @@ export function AgotDraws() {
     selectCompetition,
   } = useActiveTournament(true);
 
-  const [format, setFormat] = useState<
-    "GROUP_STAGE" | "ROUND_ROBIN" | "SINGLE_ELIMINATION"
-  >("GROUP_STAGE");
+  const compId = activeCompetition?.competitionId ?? "";
+  const drawPath = compId ? `/competitions/${compId}/draw` : "";
+  const drawQuery = useApi<DrawResponse>(drawPath, Boolean(compId));
+  const draw = drawQuery.data;
+
+  const [format, setFormat] = useState<DrawFormatCode>("GROUP_THEN_KNOCKOUT");
   const [groupCount, setGroupCount] = useState(2);
   const [qualifyCount, setQualifyCount] = useState(2);
   const [bestOf, setBestOf] = useState(5);
@@ -40,179 +38,105 @@ export function AgotDraws() {
   const [error, setError] = useState("");
   const [feedback, setFeedback] = useState("");
 
-  const usersQuery = useList<Player>("/users");
-  const participantsPath = activeTournament
-    ? `/tournaments/${activeTournament.year}/${activeTournament.tournamentId}/participants`
-    : "";
-  const participantsQuery = useList<Record<string, unknown>>(
-    participantsPath,
-    Boolean(activeTournament),
-  );
-
-  const compId = activeCompetition?.competitionId ?? "";
-  const groupsQuery = useList<Group>(
-    `/competitions/${compId}/groups`,
-    Boolean(compId),
-  );
-  const matchesQuery = useList<Match>(
-    `/competitions/${compId}/matches`,
-    Boolean(compId),
-  );
-
-  const groupParticipantQueries = useQueries({
-    queries: (groupsQuery.data ?? []).map((g) => {
-      const raw = g as unknown as Record<string, unknown>;
-      const gid = String(g.groupId ?? raw.id ?? "");
-      return {
-        queryKey: [`/groups/${gid}/participants`],
-        queryFn: ({ signal }: { signal?: AbortSignal }) =>
-          list<Record<string, unknown>>(`/groups/${gid}/participants`, signal),
-        enabled: Boolean(gid && (!g.participants || g.participants.length === 0)),
-      };
-    }),
-  });
-
-  const usersById = useMemo(() => {
-    const map = new Map<string, Player>();
-    for (const u of usersQuery.data ?? []) {
-      const norm = normalizePlayer(u);
-      map.set(norm.userId, norm);
+  useEffect(() => {
+    const s = draw?.settings;
+    if (!s) return;
+    if (
+      s.format === "GROUP_THEN_KNOCKOUT" ||
+      s.format === "ROUND_ROBIN" ||
+      s.format === "SINGLE_ELIMINATION"
+    ) {
+      setFormat(s.format);
     }
-    return map;
-  }, [usersQuery.data]);
+    if (s.groupCount) setGroupCount(s.groupCount);
+    if (s.qualifyPerGroup) setQualifyCount(s.qualifyPerGroup);
+    if (s.bestOf) setBestOf(s.bestOf);
+    if (s.tableCount) setTableCount(s.tableCount);
+  }, [compId, draw?.settings]);
 
-  const attendedEntries = useMemo(() => {
-    if (!activeCompetition) return [];
-    return (participantsQuery.data ?? [])
-      .map((p) => normalizeAgotParticipant(p, usersById))
-      .filter(
-        (p) =>
-          (!p.divisionField || p.divisionField === activeCompetition.name) &&
-          !p.notes.includes("[미출석]"),
-      );
-  }, [participantsQuery.data, usersById, activeCompetition]);
-
-  const normalizedGroups = useMemo(() => {
-    return (groupsQuery.data ?? []).map((g, idx) => {
-      const raw = g as unknown as Record<string, unknown>;
-      const gid = String(g.groupId ?? raw.id ?? idx + 1);
-      const name = String(
-        g.name || raw.groupName || `${String.fromCharCode(65 + idx)}조`,
-      );
-      const embedded = Array.isArray(g.participants) ? g.participants : [];
-      const fetched = groupParticipantQueries[idx]?.data ?? [];
-      const members =
-        embedded.length > 0
-          ? embedded.map((p) => normalizePlayer(p).name)
-          : fetched.map(
-              (item) => normalizeAgotParticipant(item, usersById).name,
-            );
-      return {
-        groupId: gid,
-        name,
-        members,
-      };
-    });
-  }, [groupsQuery.data, groupParticipantQueries, usersById]);
-
-  async function refreshDrawData() {
-    if (!compId) return;
-    await Promise.all([
-      queryClient.invalidateQueries({
-        queryKey: [`/competitions/${compId}/groups`],
-      }),
-      queryClient.invalidateQueries({
-        queryKey: [`/competitions/${compId}/matches`],
-      }),
-    ]);
-  }
-
-  async function handleGenerateDraw() {
+  async function executeGenerate(force = false) {
     if (!activeCompetition) return;
     if (!isAdmin) {
       setError("관리자(ADMIN) 로그인 후 대진표를 생성할 수 있습니다.");
-      return;
-    }
-    if (attendedEntries.length < 2) {
-      setError("출석 확인된 참가팀이 최소 2팀 이상이어야 대진표를 생성할 수 있습니다.");
       return;
     }
     setBusy(true);
     setError("");
     setFeedback("");
     try {
-      if (format === "GROUP_STAGE") {
-        await api(
-          `/competitions/${compId}/groups/auto-assign`,
-          json("POST", {
-            groupCount: Math.max(1, groupCount),
-            seedByRanking: false,
-            assignMode: "RANDOM",
-            spreadSameClub: true,
-          }),
-        );
-      }
-
-      const seeds = attendedEntries
-        .map((e) => [Number(e.userId)])
-        .filter((s) => Number.isFinite(s[0]) && s[0] > 0);
-
-      await api(
-        `/competitions/${compId}/bracket/generate`,
+      await api<DrawResponse>(
+        `/competitions/${compId}/draw`,
         json("POST", {
-          seeds,
-          bracketType: format,
+          format,
+          groupCount: Math.max(1, groupCount),
           qualifyPerGroup: Math.max(1, qualifyCount),
+          bestOf,
+          tableCount: Math.max(1, tableCount),
+          spreadSameClub: true,
           regenerate: true,
+          force,
         }),
       );
-
-      await api(
-        `/competitions/${compId}/matches/schedule/auto`,
-        json("POST", {
-          courtCount: Math.max(1, tableCount),
-          avgMinutes: 20,
-          startTime: new Date().toISOString(),
-        }),
-      ).catch(() => {});
-
-      await refreshDrawData();
+      await queryClient.invalidateQueries();
       setFeedback("조 편성 및 대진표가 생성되었습니다.");
     } catch (err) {
+      if (err instanceof ApiError && err.status === 409 && !force) {
+        setBusy(false);
+        if (
+          confirm(
+            `${err.message}\n\n기존 경기 결과를 삭제하고 대진표를 다시 생성하시겠습니까?`,
+          )
+        ) {
+          await executeGenerate(true);
+        }
+        return;
+      }
       setError((err as Error).message || "대진표 생성에 실패했습니다.");
     } finally {
       setBusy(false);
     }
   }
 
-  async function handleResetDraw() {
+  async function executeReset(force = false) {
     if (!activeCompetition) return;
     if (!isAdmin) {
       setError("관리자(ADMIN) 로그인 후 대진을 초기화할 수 있습니다.");
       return;
     }
-    if (!confirm("기존 조 편성과 생성된 경기를 모두 초기화하시겠습니까?")) return;
+    if (!force && !confirm("기존 조 편성과 생성된 경기를 모두 초기화하시겠습니까?")) {
+      return;
+    }
     setBusy(true);
     setError("");
     setFeedback("");
     try {
-      for (const m of matchesQuery.data ?? []) {
-        const mid = m.matchId ?? (m as unknown as Record<string, unknown>).id;
-        if (mid) {
-          await api(`/matches/${mid}`, json("DELETE")).catch(() => {});
-        }
-      }
-      for (const g of normalizedGroups) {
-        await api(`/groups/${g.groupId}`, json("DELETE")).catch(() => {});
-      }
-      await refreshDrawData();
+      await api(
+        `/competitions/${compId}/draw?force=${force ? "true" : "false"}`,
+        json("DELETE"),
+      );
+      await queryClient.invalidateQueries();
       setFeedback("대진 초기화가 완료되었습니다.");
     } catch (err) {
-      setError((err as Error).message || "대진 초기화 중 오류가 발생했습니다.");
+      if (err instanceof ApiError && err.status === 409 && !force) {
+        setBusy(false);
+        if (
+          confirm(
+            `${err.message}\n\n입력된 경기 결과까지 모두 삭제하고 강제 초기화하시겠습니까?`,
+          )
+        ) {
+          await executeReset(true);
+        }
+        return;
+      }
+      setError((err as Error).message || "대진 초기화에 실패했습니다.");
     } finally {
       setBusy(false);
     }
   }
+
+  const groups = draw?.groups ?? [];
+  const knockout = draw?.knockout ?? [];
+  const attendedEntryCount = draw?.attendedEntryCount ?? 0;
 
   return (
     <div>
@@ -233,11 +157,6 @@ export function AgotDraws() {
           </button>
         </div>
       </div>
-
-      <PendingApiBanner
-        endpoint="POST·GET·DELETE /api/v1/competitions/{id}/draw"
-        description="조 자동 배정(groups/auto-assign)과 대진 생성(bracket/generate)은 연동되어 있으며, 출석 엔트리·세트 방식·일괄 초기화를 한 번에 처리하는 통합 대진 API는 백엔드 추가 예정입니다."
-      />
 
       {feedback && (
         <div className="agot-notice-box" role="status" style={{ marginBottom: 14 }}>
@@ -280,16 +199,9 @@ export function AgotDraws() {
               <select
                 id="draw-format"
                 value={format}
-                onChange={(e) =>
-                  setFormat(
-                    e.target.value as
-                      | "GROUP_STAGE"
-                      | "ROUND_ROBIN"
-                      | "SINGLE_ELIMINATION",
-                  )
-                }
+                onChange={(e) => setFormat(e.target.value as DrawFormatCode)}
               >
-                <option value="GROUP_STAGE">조별리그 + 토너먼트</option>
+                <option value="GROUP_THEN_KNOCKOUT">조별리그 + 토너먼트</option>
                 <option value="ROUND_ROBIN">풀리그</option>
                 <option value="SINGLE_ELIMINATION">단일 토너먼트</option>
               </select>
@@ -301,8 +213,8 @@ export function AgotDraws() {
                 id="draw-groups"
                 type="number"
                 min={1}
-                max={32}
-                disabled={format !== "GROUP_STAGE"}
+                max={256}
+                disabled={format !== "GROUP_THEN_KNOCKOUT"}
                 value={groupCount}
                 onChange={(e) => setGroupCount(Number(e.target.value) || 1)}
               />
@@ -316,7 +228,8 @@ export function AgotDraws() {
                 id="draw-qualify"
                 type="number"
                 min={1}
-                max={16}
+                max={64}
+                disabled={format === "SINGLE_ELIMINATION"}
                 value={qualifyCount}
                 onChange={(e) => setQualifyCount(Number(e.target.value) || 1)}
               />
@@ -343,7 +256,7 @@ export function AgotDraws() {
                 id="draw-tables"
                 type="number"
                 min={1}
-                max={64}
+                max={128}
                 value={tableCount}
                 onChange={(e) => setTableCount(Number(e.target.value) || 1)}
               />
@@ -361,7 +274,7 @@ export function AgotDraws() {
                   color: "#0f766e",
                 }}
               >
-                {attendedEntries.length}팀
+                {attendedEntryCount}팀
               </div>
             </div>
           </div>
@@ -371,15 +284,15 @@ export function AgotDraws() {
               type="button"
               className="agot-btn primary"
               disabled={!activeCompetition || busy}
-              onClick={() => void handleGenerateDraw()}
+              onClick={() => void executeGenerate(false)}
             >
               {busy ? "처리 중…" : "대진표 다시 생성"}
             </button>
             <button
               type="button"
               className="agot-btn danger-outline"
-              disabled={!activeCompetition || busy}
-              onClick={() => void handleResetDraw()}
+              disabled={!activeCompetition || !draw?.hasDraw || busy}
+              onClick={() => void executeReset(false)}
             >
               대진 초기화
             </button>
@@ -393,38 +306,37 @@ export function AgotDraws() {
         <section className="agot-card">
           <div className="agot-card-header">
             <h2>조 편성 결과</h2>
-            {(matchesQuery.data?.length ?? 0) > 0 && (
-              <span className="agot-pill teal">
-                생성된 경기 {matchesQuery.data?.length ?? 0}건
-              </span>
+            {draw?.hasDraw && (
+              <span className="agot-pill teal">대진 생성 완료</span>
             )}
           </div>
 
-          {normalizedGroups.length === 0 ? (
+          {groups.length === 0 ? (
             <div className="agot-notice-box">
-              아직 생성된 조 편성 결과가 없습니다. 위에서 설정을 확인한 뒤{" "}
-              <strong>대진표 다시 생성</strong> 버튼을 눌러주세요.
+              {draw?.hasDraw && format === "SINGLE_ELIMINATION"
+                ? "단일 토너먼트 방식으로 생성되어 조 편성 없이 아래 본선 대진이 진행됩니다."
+                : "아직 생성된 조 편성 결과가 없습니다. 위에서 설정을 확인한 뒤 대진표 다시 생성 버튼을 눌러주세요."}
             </div>
           ) : (
             <div className="agot-group-grid">
-              {normalizedGroups.map((g) => (
+              {groups.map((g) => (
                 <div className="agot-group-box" key={g.groupId}>
                   <div className="agot-group-box-head">
-                    <h3>{g.name}</h3>
+                    <h3>{g.groupName}</h3>
                     <span className="agot-pill teal">
-                      {g.members.length}팀
+                      {g.entries.length}팀
                     </span>
                   </div>
-                  {g.members.length === 0 ? (
+                  {g.entries.length === 0 ? (
                     <p className="muted">배정된 팀이 없습니다.</p>
                   ) : (
                     <ol className="agot-group-list">
-                      {g.members.map((name, i) => (
-                        <li key={`${g.groupId}-${i}`}>
+                      {g.entries.map((entry, i) => (
+                        <li key={entry.entryId}>
                           <span className="agot-slot-num">
                             {String(i + 1).padStart(2, "0")}
                           </span>
-                          <strong>{name}</strong>
+                          <strong>{entry.displayName}</strong>
                         </li>
                       ))}
                     </ol>
@@ -434,6 +346,43 @@ export function AgotDraws() {
             </div>
           )}
         </section>
+
+        {/* 본선 토너먼트 대진 미리보기 */}
+        {knockout.length > 0 && (
+          <section className="agot-card">
+            <div className="agot-card-header">
+              <h2>본선 토너먼트 대진</h2>
+            </div>
+            <div className="bracket" style={{ padding: "8px 4px" }}>
+              {knockout.map((round) => (
+                <div className="bracket-round" key={round.round}>
+                  <h3 style={{ fontSize: 13, fontWeight: 800, color: "#0f766e" }}>
+                    {round.roundLabel || `${round.round}라운드`}
+                  </h3>
+                  {round.matches.map((m) => {
+                    const raw = m as unknown as Record<string, unknown>;
+                    return (
+                      <div
+                        className="bracket-match"
+                        key={String(m.matchId ?? raw.matchCode)}
+                      >
+                        <small style={{ color: "#64748b", fontWeight: 700 }}>
+                          {String(raw.matchCode ?? "")}
+                        </small>
+                        <span>
+                          <strong>{String(raw.sideAName ?? "미정")}</strong>
+                        </span>
+                        <span>
+                          <strong>{String(raw.sideBName ?? "미정")}</strong>
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
       </QueryState>
     </div>
   );
