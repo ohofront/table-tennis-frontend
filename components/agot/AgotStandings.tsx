@@ -1,39 +1,20 @@
 "use client";
-import { useMemo, useState } from "react";
-import { useQueries, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Trophy } from "lucide-react";
 import { useApi, useList } from "@/hooks/useApi";
-import { api, json, list } from "@/lib/api";
-import type { FinalReport, Group, Match, Player } from "@/lib/types";
+import { api, json } from "@/lib/api";
 import { useActiveTournament } from "@/store/agot";
 import {
   downloadCsv,
-  normalizeAgotMatch,
-  normalizeAgotParticipant,
+  type CompetitionAwardsResponse,
+  type EntryResponse,
+  type StandingsResponse,
 } from "@/lib/agotData";
-import { normalizePlayer } from "@/components/screens/Players";
-import {
-  PendingApiBanner,
-  TournamentCompetitionBar,
-} from "@/components/agot/TournamentCompetitionBar";
+import { TournamentCompetitionBar } from "@/components/agot/TournamentCompetitionBar";
 import { QueryState } from "@/components/common/QueryState";
+import { Modal } from "@/components/common/Modal";
 import { useAuth } from "@/store/auth";
-
-interface ComputedStandingRow {
-  rank: number;
-  userId: string;
-  name: string;
-  played: number;
-  wins: number;
-  losses: number;
-  setsWon: number;
-  setsLost: number;
-  setRatioLabel: string;
-  setRatioVal: number;
-  pointsWon: number;
-  pointsLost: number;
-  finalized: boolean;
-}
 
 export function AgotStandings() {
   const queryClient = useQueryClient();
@@ -50,286 +31,57 @@ export function AgotStandings() {
   } = useActiveTournament(true);
 
   const compId = activeCompetition?.competitionId ?? "";
-  const usersQuery = useList<Player>("/users");
-  const groupsQuery = useList<Group>(
-    `/competitions/${compId}/groups`,
+  const standingsPath = compId ? `/competitions/${compId}/standings` : "";
+  const standingsQuery = useApi<StandingsResponse>(
+    standingsPath,
     Boolean(compId),
-  );
-  const matchesQuery = useList<Match>(
-    `/competitions/${compId}/matches`,
-    Boolean(compId),
-  );
-  const finalReportPath = activeTournament
-    ? `/tournaments/${activeTournament.year}/${activeTournament.tournamentId}/final-report`
-    : "";
-  const finalReportQuery = useApi<FinalReport>(
-    finalReportPath,
-    Boolean(activeTournament),
   );
 
-  const [busyGroupId, setBusyGroupId] = useState<string | null>(null);
+  const awardsPath = compId ? `/competitions/${compId}/awards` : "";
+  const awardsQuery = useApi<CompetitionAwardsResponse>(
+    awardsPath,
+    Boolean(compId),
+  );
+
+  const entriesQuery = useList<EntryResponse>(
+    compId ? `/competitions/${compId}/entries` : "",
+    Boolean(compId),
+  );
+
+  const [busyGroupId, setBusyGroupId] = useState<number | null>(null);
+  const [isAwardModalOpen, setIsAwardModalOpen] = useState(false);
+  const [firstId, setFirstId] = useState<string>("");
+  const [secondId, setSecondId] = useState<string>("");
+  const [thirdAId, setThirdAId] = useState<string>("");
+  const [thirdBId, setThirdBId] = useState<string>("");
+  const [savingAwards, setSavingAwards] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [error, setError] = useState("");
 
-  const groupParticipantQueries = useQueries({
-    queries: (groupsQuery.data ?? []).map((g) => {
-      const raw = g as unknown as Record<string, unknown>;
-      const gid = String(g.groupId ?? raw.id ?? "");
-      return {
-        queryKey: [`/groups/${gid}/participants`],
-        queryFn: ({ signal }: { signal?: AbortSignal }) =>
-          list<Record<string, unknown>>(`/groups/${gid}/participants`, signal),
-        enabled: Boolean(gid && (!g.participants || g.participants.length === 0)),
-      };
-    }),
-  });
+  const groupStandings = standingsQuery.data?.groups ?? [];
+  const awardsData = awardsQuery.data;
+  const awardItems = useMemo(
+    () => awardsData?.awards ?? [],
+    [awardsData?.awards],
+  );
+  const entries = entriesQuery.data ?? [];
 
-  const groupRankingQueries = useQueries({
-    queries: (groupsQuery.data ?? []).map((g) => {
-      const raw = g as unknown as Record<string, unknown>;
-      const gid = String(g.groupId ?? raw.id ?? "");
-      return {
-        queryKey: [`/groups/${gid}/ranking`],
-        queryFn: ({ signal }: { signal?: AbortSignal }) =>
-          api<Record<string, unknown>>(`/groups/${gid}/ranking`, { signal }),
-        enabled: Boolean(gid),
-      };
-    }),
-  });
+  useEffect(() => {
+    if (!isAwardModalOpen) return;
+    const p1 = awardItems.find((a) => a.place === 1);
+    const p2 = awardItems.find((a) => a.place === 2);
+    const p3s = awardItems.filter((a) => a.place === 3);
+    setFirstId(p1 ? String(p1.entryId) : "");
+    setSecondId(p2 ? String(p2.entryId) : "");
+    setThirdAId(p3s[0] ? String(p3s[0].entryId) : "");
+    setThirdBId(p3s[1] ? String(p3s[1].entryId) : "");
+  }, [isAwardModalOpen, awardItems]);
 
-  const usersById = useMemo(() => {
-    const map = new Map<string, Player>();
-    for (const u of usersQuery.data ?? []) {
-      const norm = normalizePlayer(u);
-      map.set(norm.userId, norm);
-    }
-    return map;
-  }, [usersQuery.data]);
-
-  const groupsById = useMemo(() => {
-    const map = new Map<string, Group>();
-    (groupsQuery.data ?? []).forEach((g, idx) => {
-      const raw = g as unknown as Record<string, unknown>;
-      const gid = String(g.groupId ?? raw.id ?? "");
-      const name = String(
-        g.name || raw.groupName || `${String.fromCharCode(65 + idx)}조`,
-      );
-      if (gid) map.set(gid, { ...g, groupId: gid, name });
-    });
-    return map;
-  }, [groupsQuery.data]);
-
-  const normalizedMatches = useMemo(() => {
-    const bestOf = activeCompetition?.bestOf || 5;
-    return (matchesQuery.data ?? []).map((m, i) =>
-      normalizeAgotMatch(m, i, usersById, groupsById, bestOf),
-    );
-  }, [matchesQuery.data, usersById, groupsById, activeCompetition]);
-
-  const groupStandings = useMemo(() => {
-    return (groupsQuery.data ?? []).map((g, idx) => {
-      const raw = g as unknown as Record<string, unknown>;
-      const gid = String(g.groupId ?? raw.id ?? idx + 1);
-      const groupName = String(
-        g.name || raw.groupName || `${String.fromCharCode(65 + idx)}조`,
-      );
-
-      const rankingData = groupRankingQueries[idx]?.data;
-      const finalized = Boolean(
-        rankingData?.finalized ?? (raw.isFinalized === "Y"),
-      );
-
-      const embedded = Array.isArray(g.participants) ? g.participants : [];
-      const fetched = groupParticipantQueries[idx]?.data ?? [];
-      const memberList: { userId: string; name: string }[] =
-        embedded.length > 0
-          ? embedded.map((p) => {
-              const np = normalizePlayer(p);
-              return { userId: np.userId, name: np.name };
-            })
-          : fetched.map((item) => {
-              const np = normalizeAgotParticipant(item, usersById);
-              return { userId: np.userId, name: np.name };
-            });
-
-      const groupMatches = normalizedMatches.filter(
-        (m) => m.groupId === gid && m.status === "COMPLETED",
-      );
-
-      // 선수별 집계
-      const map = new Map<
-        string,
-        {
-          userId: string;
-          name: string;
-          played: number;
-          wins: number;
-          losses: number;
-          setsWon: number;
-          setsLost: number;
-          pointsWon: number;
-          pointsLost: number;
-        }
-      >();
-
-      for (const mem of memberList) {
-        map.set(mem.userId, {
-          userId: mem.userId,
-          name: mem.name,
-          played: 0,
-          wins: 0,
-          losses: 0,
-          setsWon: 0,
-          setsLost: 0,
-          pointsWon: 0,
-          pointsLost: 0,
-        });
-      }
-
-      for (const m of groupMatches) {
-        const aKey = m.sideAIds[0] || m.sideAName;
-        const bKey = m.sideBIds[0] || m.sideBName;
-        if (!map.has(aKey)) {
-          map.set(aKey, {
-            userId: aKey,
-            name: m.sideAName,
-            played: 0,
-            wins: 0,
-            losses: 0,
-            setsWon: 0,
-            setsLost: 0,
-            pointsWon: 0,
-            pointsLost: 0,
-          });
-        }
-        if (!map.has(bKey)) {
-          map.set(bKey, {
-            userId: bKey,
-            name: m.sideBName,
-            played: 0,
-            wins: 0,
-            losses: 0,
-            setsWon: 0,
-            setsLost: 0,
-            pointsWon: 0,
-            pointsLost: 0,
-          });
-        }
-        const aStat = map.get(aKey)!;
-        const bStat = map.get(bKey)!;
-        aStat.played += 1;
-        bStat.played += 1;
-        if (m.winnerSide === "A") {
-          aStat.wins += 1;
-          bStat.losses += 1;
-        } else if (m.winnerSide === "B") {
-          bStat.wins += 1;
-          aStat.losses += 1;
-        }
-        aStat.setsWon += m.sideASets;
-        aStat.setsLost += m.sideBSets;
-        bStat.setsWon += m.sideBSets;
-        bStat.setsLost += m.sideASets;
-        for (const s of m.sets) {
-          aStat.pointsWon += s.a;
-          aStat.pointsLost += s.b;
-          bStat.pointsWon += s.b;
-          bStat.pointsLost += s.a;
-        }
-      }
-
-      // 동률자 간 승수 계산 헬퍼
-      const h2hWins = (uid: string, tiedIds: Set<string>) => {
-        let count = 0;
-        for (const m of groupMatches) {
-          const aKey = m.sideAIds[0] || m.sideAName;
-          const bKey = m.sideBIds[0] || m.sideBName;
-          if (tiedIds.has(aKey) && tiedIds.has(bKey)) {
-            if (aKey === uid && m.winnerSide === "A") count++;
-            if (bKey === uid && m.winnerSide === "B") count++;
-          }
-        }
-        return count;
-      };
-
-      const entriesArr = Array.from(map.values());
-      const winsGroups = new Map<number, Set<string>>();
-      for (const item of entriesArr) {
-        if (!winsGroups.has(item.wins)) winsGroups.set(item.wins, new Set());
-        winsGroups.get(item.wins)!.add(item.userId);
-      }
-
-      const sorted = entriesArr.sort((a, b) => {
-        if (b.wins !== a.wins) return b.wins - a.wins;
-        const tied = winsGroups.get(a.wins);
-        if (tied && tied.size > 1) {
-          const hA = h2hWins(a.userId, tied);
-          const hB = h2hWins(b.userId, tied);
-          if (hB !== hA) return hB - hA;
-        }
-        const ratioA =
-          a.setsLost === 0
-            ? a.setsWon > 0
-              ? Number.POSITIVE_INFINITY
-              : 0
-            : a.setsWon / a.setsLost;
-        const ratioB =
-          b.setsLost === 0
-            ? b.setsWon > 0
-              ? Number.POSITIVE_INFINITY
-              : 0
-            : b.setsWon / b.setsLost;
-        if (ratioB !== ratioA) return ratioB - ratioA;
-        if (a.losses !== b.losses) return a.losses - b.losses;
-        return a.name.localeCompare(b.name, "ko");
-      });
-
-      const rows: ComputedStandingRow[] = sorted.map((item, rIdx) => {
-        const setRatioVal =
-          item.setsLost === 0
-            ? item.setsWon > 0
-              ? Number.POSITIVE_INFINITY
-              : 0
-            : item.setsWon / item.setsLost;
-        const setRatioLabel =
-          item.setsLost === 0
-            ? item.setsWon > 0
-              ? "∞"
-              : "0.00"
-            : (item.setsWon / item.setsLost).toFixed(2);
-        return {
-          rank: rIdx + 1,
-          userId: item.userId,
-          name: item.name,
-          played: item.played,
-          wins: item.wins,
-          losses: item.losses,
-          setsWon: item.setsWon,
-          setsLost: item.setsLost,
-          setRatioLabel,
-          setRatioVal,
-          pointsWon: item.pointsWon,
-          pointsLost: item.pointsLost,
-          finalized,
-        };
-      });
-
-      return {
-        groupId: gid,
-        groupName,
-        finalized,
-        rows,
-      };
-    });
-  }, [
-    groupsQuery.data,
-    groupRankingQueries,
-    groupParticipantQueries,
-    normalizedMatches,
-    usersById,
-  ]);
-
-  async function handleFinalizeGroup(groupId: string, groupName: string, finalized: boolean) {
+  async function handleFinalizeGroup(
+    groupId: number,
+    groupName: string,
+    finalized: boolean,
+  ) {
     if (!isAdmin) {
       setError("관리자(ADMIN) 로그인 후 조 순위를 확정할 수 있습니다.");
       return;
@@ -348,9 +100,7 @@ export function AgotStandings() {
         await api(`/groups/${groupId}/finalize`, json("POST"));
         setFeedback(`${groupName} 순위가 최종 확정되었습니다.`);
       }
-      await queryClient.invalidateQueries({
-        queryKey: [`/groups/${groupId}/ranking`],
-      });
+      await queryClient.invalidateQueries();
     } catch (err) {
       setError((err as Error).message || "조 순위 확정 처리에 실패했습니다.");
     } finally {
@@ -358,21 +108,63 @@ export function AgotStandings() {
     }
   }
 
+  async function handleSaveAwards(e: React.FormEvent) {
+    e.preventDefault();
+    if (!compId || !isAdmin) return;
+    const picks: { place: number; entryId: number }[] = [];
+    if (firstId) picks.push({ place: 1, entryId: Number(firstId) });
+    if (secondId) picks.push({ place: 2, entryId: Number(secondId) });
+    if (thirdAId) picks.push({ place: 3, entryId: Number(thirdAId) });
+    if (thirdBId && thirdBId !== thirdAId) {
+      picks.push({ place: 3, entryId: Number(thirdBId) });
+    }
+
+    const usedIds = picks.map((p) => p.entryId);
+    if (new Set(usedIds).size !== usedIds.length) {
+      setError("서로 다른 입상 순위에 동일한 참가팀을 중복 지정할 수 없습니다.");
+      return;
+    }
+
+    setSavingAwards(true);
+    setError("");
+    setFeedback("");
+    try {
+      await api(
+        `/competitions/${compId}/awards`,
+        json("PUT", {
+          awards: picks,
+          confirmed: true,
+        }),
+      );
+      await queryClient.invalidateQueries();
+      setFeedback("입상자 내역이 저장 및 확정되었습니다.");
+      setIsAwardModalOpen(false);
+    } catch (err) {
+      setError((err as Error).message || "입상자 저장에 실패했습니다.");
+    } finally {
+      setSavingAwards(false);
+    }
+  }
+
   function handleExportCsv() {
     const csvRows: (string | number)[][] = [];
     for (const g of groupStandings) {
       for (const r of g.rows) {
+        const ratioLabel =
+          r.setRatioDisplay ??
+          (r.setRatio != null ? r.setRatio.toFixed(2) : "0.00");
+        const isConfirmed = r.status === "CONFIRMED" || g.finalized;
         csvRows.push([
           g.groupName,
           r.rank,
-          r.name,
+          r.displayName,
           r.played,
           r.wins,
           r.losses,
           r.setsWon,
           r.setsLost,
-          r.setRatioLabel,
-          r.finalized ? "확정" : "잠정",
+          ratioLabel,
+          isConfirmed ? "확정" : "잠정",
         ]);
       }
     }
@@ -394,7 +186,9 @@ export function AgotStandings() {
     );
   }
 
-  const report = finalReportQuery.data;
+  const champion = awardItems.find((a) => a.place === 1);
+  const runnerUp = awardItems.find((a) => a.place === 2);
+  const thirds = awardItems.filter((a) => a.place === 3);
 
   return (
     <div>
@@ -422,17 +216,12 @@ export function AgotStandings() {
         </div>
       </div>
 
-      <PendingApiBanner
-        endpoint="GET·PUT /api/v1/competitions/{id}/awards"
-        description="조별 순위 조회·자동 산출 및 조 확정(POST /groups/{id}/finalize)은 연동되어 있으며, 종목별 입상자 수동 확정 전용 API는 백엔드 추가 예정입니다."
-      />
-
       {feedback && (
         <div className="agot-notice-box" role="status" style={{ marginBottom: 14 }}>
           {feedback}
         </div>
       )}
-      {error && (
+      {error && !isAwardModalOpen && (
         <p className="alert" role="alert">
           {error}
         </p>
@@ -462,7 +251,9 @@ export function AgotStandings() {
           </div>
         </section>
 
-        {groupStandings.length === 0 ? (
+        {standingsQuery.isPending && Boolean(compId) ? (
+          <div className="empty">조별 순위를 불러오는 중입니다…</div>
+        ) : groupStandings.length === 0 ? (
           <section className="agot-card">
             <div className="agot-notice-box" style={{ marginTop: 0 }}>
               편성된 조가 없습니다. <strong>조 편성 및 대진표</strong> 화면에서 조 편성을
@@ -473,9 +264,14 @@ export function AgotStandings() {
           groupStandings.map((g) => (
             <section className="agot-card" key={g.groupId}>
               <div className="agot-card-header">
-                <h2>
-                  {g.groupName} 순위 ({g.finalized ? "확정" : "잠정"})
-                </h2>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2>
+                    {g.groupName} 순위 ({g.finalized ? "확정" : "잠정"})
+                  </h2>
+                  {g.tieUnresolved && (
+                    <span className="agot-pill amber">동률 확인 필요</span>
+                  )}
+                </div>
                 {isAdmin && (
                   <button
                     type="button"
@@ -512,29 +308,40 @@ export function AgotStandings() {
                     </tr>
                   </thead>
                   <tbody>
-                    {g.rows.map((row) => (
-                      <tr key={row.userId}>
-                        <td>{row.rank}</td>
-                        <td>
-                          <strong>{row.name}</strong>
-                        </td>
-                        <td>{row.played}</td>
-                        <td>{row.wins}</td>
-                        <td>{row.losses}</td>
-                        <td>{row.setsWon}</td>
-                        <td>{row.setsLost}</td>
-                        <td>{row.setRatioLabel}</td>
-                        <td>
-                          <span
-                            className={`agot-pill ${
-                              row.finalized ? "teal" : ""
-                            }`}
-                          >
-                            {row.finalized ? "확정" : "잠정"}
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
+                    {g.rows.map((row) => {
+                      const ratioLabel =
+                        row.setRatioDisplay ??
+                        (row.setRatio != null
+                          ? row.setRatio.toFixed(2)
+                          : row.setsWon > 0 && row.setsLost === 0
+                            ? "∞"
+                            : "0.00");
+                      const isConfirmed =
+                        row.status === "CONFIRMED" || g.finalized;
+                      return (
+                        <tr key={row.entryId}>
+                          <td>{row.rank}</td>
+                          <td>
+                            <strong>{row.displayName}</strong>
+                          </td>
+                          <td>{row.played}</td>
+                          <td>{row.wins}</td>
+                          <td>{row.losses}</td>
+                          <td>{row.setsWon}</td>
+                          <td>{row.setsLost}</td>
+                          <td>{ratioLabel}</td>
+                          <td>
+                            <span
+                              className={`agot-pill ${
+                                isConfirmed ? "teal" : ""
+                              }`}
+                            >
+                              {isConfirmed ? "확정" : "잠정"}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -545,11 +352,28 @@ export function AgotStandings() {
         {/* 최종 입상자 섹션 */}
         <section className="agot-card">
           <div className="agot-card-header">
-            <h2>
-              <span className="inline-flex items-center gap-2">
-                <Trophy size={16} /> 최종 입상자 현황
-              </span>
-            </h2>
+            <div className="flex items-center gap-2">
+              <h2>
+                <span className="inline-flex items-center gap-2">
+                  <Trophy size={16} /> 종목 입상자 관리
+                </span>
+              </h2>
+              {awardsData?.confirmed && (
+                <span className="agot-pill teal">입상자 확정됨</span>
+              )}
+            </div>
+            {isAdmin && activeCompetition && (
+              <button
+                type="button"
+                className="agot-btn primary sm agot-no-print"
+                onClick={() => {
+                  setError("");
+                  setIsAwardModalOpen(true);
+                }}
+              >
+                입상자 지정 / 확정
+              </button>
+            )}
           </div>
 
           <div className="agot-select-grid3">
@@ -558,30 +382,150 @@ export function AgotStandings() {
                 <span className="agot-pill teal">우승 (1위)</span>
               </div>
               <strong style={{ fontSize: 16 }}>
-                {report?.champion?.name || "본선 완료 후 결정"}
+                {champion?.displayName || "미확정"}
               </strong>
+              {champion?.clubLabel && (
+                <span className="agot-table-sub">{champion.clubLabel}</span>
+              )}
             </div>
             <div className="agot-group-box">
               <div className="agot-group-box-head">
                 <span className="agot-pill blue">준우승 (2위)</span>
               </div>
               <strong style={{ fontSize: 16 }}>
-                {report?.runnerUp?.name || "본선 완료 후 결정"}
+                {runnerUp?.displayName || "미확정"}
               </strong>
+              {runnerUp?.clubLabel && (
+                <span className="agot-table-sub">{runnerUp.clubLabel}</span>
+              )}
             </div>
             <div className="agot-group-box">
               <div className="agot-group-box-head">
                 <span className="agot-pill amber">공동 3위</span>
               </div>
               <strong style={{ fontSize: 16 }}>
-                {report?.thirdPlace?.length
-                  ? report.thirdPlace.map((p) => p.name).join(", ")
-                  : "본선 완료 후 결정"}
+                {thirds.length
+                  ? thirds.map((p) => p.displayName).join(", ")
+                  : "미확정"}
               </strong>
             </div>
           </div>
         </section>
       </QueryState>
+
+      {/* 입상자 지정/확정 모달 */}
+      {isAwardModalOpen && (
+        <Modal
+          titleId="agot-awards-modal-title"
+          wide
+          onClose={() => setIsAwardModalOpen(false)}
+        >
+          <div className="agot-modal-header">
+            <h2 id="agot-awards-modal-title">
+              입상자 지정 / 확정 — {activeCompetition?.name}
+            </h2>
+            <button
+              type="button"
+              className="agot-modal-close"
+              aria-label="닫기"
+              onClick={() => setIsAwardModalOpen(false)}
+            >
+              ×
+            </button>
+          </div>
+
+          <form onSubmit={handleSaveAwards}>
+            <div className="agot-select-grid" style={{ marginBottom: 14 }}>
+              <div className="field">
+                <label htmlFor="award-1st">우승 (1위)</label>
+                <select
+                  id="award-1st"
+                  value={firstId}
+                  onChange={(e) => setFirstId(e.target.value)}
+                >
+                  <option value="">미선택</option>
+                  {entries.map((en) => (
+                    <option key={en.entryId} value={en.entryId}>
+                      {en.displayName} ({en.clubLabel || "무소속"})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label htmlFor="award-2nd">준우승 (2위)</label>
+                <select
+                  id="award-2nd"
+                  value={secondId}
+                  onChange={(e) => setSecondId(e.target.value)}
+                >
+                  <option value="">미선택</option>
+                  {entries.map((en) => (
+                    <option key={en.entryId} value={en.entryId}>
+                      {en.displayName} ({en.clubLabel || "무소속"})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="agot-select-grid" style={{ marginBottom: 14 }}>
+              <div className="field">
+                <label htmlFor="award-3rd-a">공동 3위 (1)</label>
+                <select
+                  id="award-3rd-a"
+                  value={thirdAId}
+                  onChange={(e) => setThirdAId(e.target.value)}
+                >
+                  <option value="">미선택</option>
+                  {entries.map((en) => (
+                    <option key={en.entryId} value={en.entryId}>
+                      {en.displayName} ({en.clubLabel || "무소속"})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label htmlFor="award-3rd-b">공동 3위 (2)</label>
+                <select
+                  id="award-3rd-b"
+                  value={thirdBId}
+                  onChange={(e) => setThirdBId(e.target.value)}
+                >
+                  <option value="">미선택</option>
+                  {entries.map((en) => (
+                    <option key={en.entryId} value={en.entryId}>
+                      {en.displayName} ({en.clubLabel || "무소속"})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {error && (
+              <p className="alert" role="alert">
+                {error}
+              </p>
+            )}
+
+            <div className="agot-modal-footer">
+              <button
+                type="button"
+                className="agot-btn"
+                onClick={() => setIsAwardModalOpen(false)}
+              >
+                취소
+              </button>
+              <button
+                type="submit"
+                className="agot-btn primary"
+                disabled={savingAwards}
+              >
+                {savingAwards ? "저장 중…" : "입상자 확정 저장"}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
     </div>
   );
 }

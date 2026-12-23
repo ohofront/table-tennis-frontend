@@ -1,12 +1,16 @@
 "use client";
 import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Download, Upload, History } from "lucide-react";
 import { useList } from "@/hooks/useApi";
-import { list } from "@/lib/api";
-import type { Group, Match, Player } from "@/lib/types";
+import { api, json } from "@/lib/api";
 import { useActiveTournament } from "@/store/agot";
-import { PendingApiBanner } from "@/components/agot/TournamentCompetitionBar";
+import type {
+  TournamentBackupPayload,
+  TournamentRestoreResponse,
+} from "@/lib/agotData";
 import { date } from "@/lib/format";
+import { useAuth } from "@/store/auth";
 
 interface AuditLogItem {
   id: number | string;
@@ -19,28 +23,33 @@ interface AuditLogItem {
 
 interface ParsedBackupPreview {
   fileName: string;
+  payload: TournamentBackupPayload;
   exportedAt?: string;
-  tournamentName?: string;
+  tournamentName: string;
   memberCount: number;
   competitionCount: number;
-  participantCount: number;
+  entryCount: number;
+  matchCount: number;
 }
 
 export function AgotBackup() {
+  const queryClient = useQueryClient();
+  const isAdmin = useAuth((s) => s.session?.user.role === "ADMIN");
+
   const {
     tournaments,
     activeTournament,
     selectTournament,
-    competitions,
-  } = useActiveTournament(true);
+  } = useActiveTournament(false);
 
-  const usersQuery = useList<Player>("/users");
   const auditPath = activeTournament
     ? `/tournaments/${activeTournament.year}/${activeTournament.tournamentId}/audit-logs`
     : "";
   const auditQuery = useList<AuditLogItem>(auditPath, Boolean(activeTournament));
 
   const [exporting, setExporting] = useState(false);
+  const [restoring, setRestoring] = useState(false);
+  const [restoreMode, setRestoreMode] = useState<"copy" | "overwrite">("copy");
   const [lastExportAt, setLastExportAt] = useState("");
   const [preview, setPreview] = useState<ParsedBackupPreview | null>(null);
   const [feedback, setFeedback] = useState("");
@@ -51,38 +60,18 @@ export function AgotBackup() {
       setError("백업할 대회를 먼저 선택해주세요.");
       return;
     }
+    if (!isAdmin) {
+      setError("관리자(ADMIN) 로그인 후 대회 백업을 다운로드할 수 있습니다.");
+      return;
+    }
     setExporting(true);
     setError("");
     setFeedback("");
     try {
-      const participants = await list<Record<string, unknown>>(
-        `/tournaments/${activeTournament.year}/${activeTournament.tournamentId}/participants`,
-      ).catch(() => []);
-
-      const competitionSnapshots = await Promise.all(
-        competitions.map(async (c) => {
-          const [groups, matches] = await Promise.all([
-            list<Group>(`/competitions/${c.competitionId}/groups`).catch(
-              () => [],
-            ),
-            list<Match>(`/competitions/${c.competitionId}/matches`).catch(
-              () => [],
-            ),
-          ]);
-          return { competition: c, groups, matches };
-        }),
+      const payload = await api<TournamentBackupPayload>(
+        `/tournaments/${activeTournament.year}/${activeTournament.tournamentId}/backup`,
       );
-
-      const nowIso = new Date().toISOString();
-      const payload = {
-        schemaVersion: "agot-1.0",
-        exportedAt: nowIso,
-        tournament: activeTournament,
-        members: usersQuery.data ?? [],
-        participants,
-        competitions: competitionSnapshots,
-      };
-
+      const nowIso = payload.exportedAt || new Date().toISOString();
       const blob = new Blob([JSON.stringify(payload, null, 2)], {
         type: "application/json;charset=utf-8",
       });
@@ -96,9 +85,9 @@ export function AgotBackup() {
       URL.revokeObjectURL(url);
 
       setLastExportAt(nowIso);
-      setFeedback("현재 대회 및 회원 데이터를 JSON 백업 파일로 내보냈습니다.");
+      setFeedback("서버에서 대회 전체 백업(agot-1.0) JSON 파일을 다운로드했습니다.");
     } catch (err) {
-      setError((err as Error).message || "백업 파일 생성에 실패했습니다.");
+      setError((err as Error).message || "백업 파일 다운로드에 실패했습니다.");
     } finally {
       setExporting(false);
     }
@@ -111,31 +100,65 @@ export function AgotBackup() {
     if (!file) return;
     try {
       const text = await file.text();
-      const parsed = JSON.parse(text) as Record<string, unknown>;
-      const tObj = parsed.tournament as Record<string, unknown> | undefined;
+      const parsed = JSON.parse(text) as TournamentBackupPayload;
+      if (!parsed.schemaVersion || !parsed.tournament) {
+        throw new Error("invalid schema");
+      }
+      const tObj = parsed.tournament;
       setPreview({
         fileName: file.name,
-        exportedAt: String(parsed.exportedAt ?? ""),
-        tournamentName: String(tObj?.name ?? tObj?.tournamentName ?? "미지정 대회"),
+        payload: parsed,
+        exportedAt: parsed.exportedAt,
+        tournamentName: String(
+          tObj.tournamentName ?? tObj.name ?? "이름 없는 대회",
+        ),
         memberCount: Array.isArray(parsed.members) ? parsed.members.length : 0,
         competitionCount: Array.isArray(parsed.competitions)
           ? parsed.competitions.length
           : 0,
-        participantCount: Array.isArray(parsed.participants)
-          ? parsed.participants.length
-          : 0,
+        entryCount: Array.isArray(parsed.entries) ? parsed.entries.length : 0,
+        matchCount: Array.isArray(parsed.matches) ? parsed.matches.length : 0,
       });
     } catch {
       setPreview(null);
-      setError("올바른 AGOT JSON 백업 파일이 아닙니다.");
+      setError("올바른 AGOT 백업 JSON 파일(schemaVersion 필수)이 아닙니다.");
     }
   }
 
-  function handleRestoreClick() {
+  async function handleRestore() {
+    if (!preview) return;
+    if (!isAdmin) {
+      setError("관리자(ADMIN) 로그인 후 백업 복원을 실행할 수 있습니다.");
+      return;
+    }
+    const modeText =
+      restoreMode === "overwrite"
+        ? "기존 대회 데이터를 덮어쓰기(overwrite)"
+        : "새 대회로 복사 복원(copy)";
+    if (!confirm(`'${preview.tournamentName}' 백업을 [${modeText}] 방식으로 복원하시겠습니까?`)) {
+      return;
+    }
+
+    setRestoring(true);
+    setError("");
     setFeedback("");
-    setError(
-      "서버 일괄 복원 API(POST /api/v1/tournaments/restore)는 백엔드 추가 개발 대상입니다. API 배포 후 선택한 JSON 파일이 DB에 일괄 복원됩니다.",
-    );
+    try {
+      const result = await api<TournamentRestoreResponse>(
+        `/tournaments/restore?mode=${restoreMode}`,
+        json("POST", preview.payload),
+      );
+      await queryClient.invalidateQueries();
+      if (result?.tournamentYear && result?.tournamentId) {
+        selectTournament(`${result.tournamentYear}/${result.tournamentId}`);
+      }
+      setFeedback(
+        `'${result.tournamentName}' 복원 완료 — 회원 ${result.restoredMembers}명, 종목 ${result.restoredCompetitions}개, 엔트리 ${result.restoredEntries}팀, 경기 ${result.restoredMatches}건`,
+      );
+    } catch (err) {
+      setError((err as Error).message || "백업 복원에 실패했습니다.");
+    } finally {
+      setRestoring(false);
+    }
   }
 
   return (
@@ -144,16 +167,11 @@ export function AgotBackup() {
         <div>
           <h1>데이터 백업 관리</h1>
           <p>
-            대회 정보, 회원 목록, 종목별 참가 및 경기 기록 데이터를 JSON으로 백업하거나
-            복원합니다.
+            대회 정보, 회원 목록, 종목별 엔트리 및 경기 기록 데이터를 JSON으로 백업하거나
+            DB에 트랜잭션 복원합니다.
           </p>
         </div>
       </div>
-
-      <PendingApiBanner
-        endpoint="GET /api/v1/tournaments/{year}/{id}/backup · POST /api/v1/tournaments/restore"
-        description="현재 조회된 API 데이터를 JSON으로 내보내기와 변경 이력 조회(audit-logs)는 동작하며, 서버 DB 일괄 복원 API는 백엔드 추가 예정입니다."
-      />
 
       {feedback && (
         <div className="agot-notice-box" role="status" style={{ marginBottom: 14 }}>
@@ -197,9 +215,9 @@ export function AgotBackup() {
           </div>
 
           <div className="agot-notice-box" style={{ marginBottom: 14 }}>
-            선택된 대회의 기본정보, 운영 종목({competitions.length}개), 참가자, 조 편성,
-            경기 결과 및 전체 회원({usersQuery.data?.length ?? 0}명)을 하나의 JSON
-            파일로 다운로드합니다.
+            선택된 대회의 기본정보, 규칙, 참가 회원, 운영 종목, 조 편성, 엔트리, 경기
+            및 세트 결과, 입상자 전체를 단일 JSON(<code>agot-1.0</code>) 파일로
+            다운로드합니다.
           </div>
 
           {lastExportAt && (
@@ -215,7 +233,7 @@ export function AgotBackup() {
             onClick={() => void handleExportBackup()}
           >
             <Download size={15} />
-            {exporting ? "백업 파일 생성 중…" : "JSON 백업 파일 다운로드"}
+            {exporting ? "백업 다운로드 중…" : "JSON 백업 파일 다운로드"}
           </button>
         </section>
 
@@ -238,24 +256,39 @@ export function AgotBackup() {
             />
           </div>
 
+          <div className="field">
+            <label htmlFor="restore-mode">복원 방식</label>
+            <select
+              id="restore-mode"
+              value={restoreMode}
+              onChange={(e) =>
+                setRestoreMode(e.target.value as "copy" | "overwrite")
+              }
+            >
+              <option value="copy">새 대회로 복사 복원 (copy)</option>
+              <option value="overwrite">동일 대회 덮어쓰기 (overwrite)</option>
+            </select>
+          </div>
+
           {preview && (
             <div className="agot-notice-box" style={{ marginBottom: 14 }}>
               <strong>{preview.fileName}</strong>
               <div style={{ marginTop: 6 }}>
                 대회명: <strong>{preview.tournamentName}</strong> · 종목{" "}
-                {preview.competitionCount}개 · 참가 {preview.participantCount}건 ·
-                회원 {preview.memberCount}명
+                {preview.competitionCount}개 · 엔트리 {preview.entryCount}팀 ·
+                경기 {preview.matchCount}건 · 회원 {preview.memberCount}명
               </div>
             </div>
           )}
 
           <button
             type="button"
-            className="agot-btn"
-            disabled={!preview}
-            onClick={handleRestoreClick}
+            className="agot-btn primary"
+            disabled={!preview || restoring}
+            onClick={() => void handleRestore()}
           >
-            <Upload size={15} /> 선택한 백업으로 복원 요청
+            <Upload size={15} />
+            {restoring ? "복원 처리 중…" : "선택한 백업으로 복원 실행"}
           </button>
         </section>
       </div>

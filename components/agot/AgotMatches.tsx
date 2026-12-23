@@ -7,21 +7,19 @@ import {
   Clock,
   TrendingUp,
 } from "lucide-react";
-import { useList } from "@/hooks/useApi";
-import { api, json } from "@/lib/api";
-import type { Group, Match, MatchSet, Player } from "@/lib/types";
+import { useApi, useList } from "@/hooks/useApi";
+import { api, json, queryString } from "@/lib/api";
+import type { Match, MatchSet } from "@/lib/types";
 import { scoreMatch } from "@/lib/scoring";
 import { useActiveTournament } from "@/store/agot";
 import {
   downloadCsv,
   normalizeAgotMatch,
+  type DrawResponse,
   type NormalizedAgotMatch,
+  type SetPointItem,
 } from "@/lib/agotData";
-import { normalizePlayer } from "@/components/screens/Players";
-import {
-  PendingApiBanner,
-  TournamentCompetitionBar,
-} from "@/components/agot/TournamentCompetitionBar";
+import { TournamentCompetitionBar } from "@/components/agot/TournamentCompetitionBar";
 import { QueryState } from "@/components/common/QueryState";
 import { Modal } from "@/components/common/Modal";
 import { useAuth } from "@/store/auth";
@@ -41,18 +39,23 @@ export function AgotMatches() {
   } = useActiveTournament(true);
 
   const compId = activeCompetition?.competitionId ?? "";
-  const usersQuery = useList<Player>("/users");
-  const groupsQuery = useList<Group>(
-    `/competitions/${compId}/groups`,
-    Boolean(compId),
-  );
-  const matchesQuery = useList<Match>(
-    `/competitions/${compId}/matches`,
+  const [stageFilter, setStageFilter] = useState<string>("ALL");
+  const [groupFilter, setGroupFilter] = useState<string>("ALL");
+
+  const drawQuery = useApi<DrawResponse>(
+    `/competitions/${compId}/draw`,
     Boolean(compId),
   );
 
-  const [stageFilter, setStageFilter] = useState<string>("ALL");
-  const [groupFilter, setGroupFilter] = useState<string>("ALL");
+  // 전체 통계 계산용 전체 목록 조회 (size=200)
+  const allMatchesPath = compId
+    ? `/competitions/${compId}/matches${queryString({
+        size: 200,
+        sort: "matchOrder,asc",
+      })}`
+    : "";
+  const matchesQuery = useList<Match>(allMatchesPath, Boolean(compId));
+
   const [editingMatch, setEditingMatch] = useState<NormalizedAgotMatch | null>(
     null,
   );
@@ -63,34 +66,32 @@ export function AgotMatches() {
   const [modalError, setModalError] = useState("");
   const [feedback, setFeedback] = useState("");
 
-  const usersById = useMemo(() => {
-    const map = new Map<string, Player>();
-    for (const u of usersQuery.data ?? []) {
-      const norm = normalizePlayer(u);
-      map.set(norm.userId, norm);
-    }
-    return map;
-  }, [usersQuery.data]);
-
-  const groupsById = useMemo(() => {
-    const map = new Map<string, Group>();
-    (groupsQuery.data ?? []).forEach((g, idx) => {
-      const raw = g as unknown as Record<string, unknown>;
-      const gid = String(g.groupId ?? raw.id ?? "");
-      const name = String(
-        g.name || raw.groupName || `${String.fromCharCode(65 + idx)}조`,
-      );
-      if (gid) map.set(gid, { ...g, groupId: gid, name });
-    });
-    return map;
-  }, [groupsQuery.data]);
-
   const allMatches = useMemo(() => {
-    const defaultBestOf = activeCompetition?.bestOf || 5;
+    const defaultBestOf =
+      drawQuery.data?.settings?.bestOf || activeCompetition?.bestOf || 5;
     return (matchesQuery.data ?? []).map((m, idx) =>
-      normalizeAgotMatch(m, idx, usersById, groupsById, defaultBestOf),
+      normalizeAgotMatch(m, idx, defaultBestOf),
     );
-  }, [matchesQuery.data, usersById, groupsById, activeCompetition]);
+  }, [matchesQuery.data, drawQuery.data?.settings?.bestOf, activeCompetition]);
+
+  const groupOptions = useMemo(() => {
+    if (drawQuery.data?.groups?.length) {
+      return drawQuery.data.groups.map((g) => ({
+        groupId: String(g.groupId),
+        groupName: g.groupName,
+      }));
+    }
+    const seen = new Map<string, string>();
+    for (const m of allMatches) {
+      if (m.groupId && !seen.has(m.groupId)) {
+        seen.set(m.groupId, m.groupName || `그룹 ${m.groupId}`);
+      }
+    }
+    return Array.from(seen.entries()).map(([groupId, groupName]) => ({
+      groupId,
+      groupName,
+    }));
+  }, [drawQuery.data?.groups, allMatches]);
 
   const stats = useMemo(() => {
     const valid = allMatches.filter((m) => !m.isBye);
@@ -105,8 +106,8 @@ export function AgotMatches() {
     return allMatches.filter((m) => {
       if (stageFilter === "PENDING" && m.status === "COMPLETED") return false;
       if (stageFilter === "COMPLETED" && m.status !== "COMPLETED") return false;
-      if (stageFilter === "GROUP" && !m.isGroupStage) return false;
-      if (stageFilter === "KNOCKOUT" && m.isGroupStage) return false;
+      if (stageFilter === "GROUP" && m.stage !== "GROUP") return false;
+      if (stageFilter === "KNOCKOUT" && m.stage !== "KNOCKOUT") return false;
       if (groupFilter !== "ALL" && m.groupId !== groupFilter) return false;
       return true;
     });
@@ -131,64 +132,6 @@ export function AgotMatches() {
         };
       }),
     );
-  }
-
-  function autoFillStandardSetScores() {
-    if (!editingMatch) return;
-    const bestOf = editingMatch.bestOf || 5;
-    const target = Math.floor(bestOf / 2) + 1;
-    const aWins = Number(sideAWinsInput);
-    const bWins = Number(sideBWinsInput);
-    if (
-      !Number.isInteger(aWins) ||
-      !Number.isInteger(bWins) ||
-      aWins < 0 ||
-      bWins < 0 ||
-      !(
-        (aWins === target && bWins < target) ||
-        (bWins === target && aWins < target)
-      )
-    ) {
-      setModalError(
-        `먼저 A/B 세트 승수를 정확히 입력해주세요 (${bestOf}전 ${target}선승).`,
-      );
-      return;
-    }
-    setModalError("");
-    const next: { a: string; b: string }[] = [];
-    let remA = aWins;
-    let remB = bWins;
-    for (let i = 0; i < bestOf; i++) {
-      if (aWins === target) {
-        // 승자가 마지막 세트를 가져가도록 배치
-        if (remB > 0 && remA > 1) {
-          next.push({ a: "11", b: "7" });
-          remA--;
-        } else if (remB > 0) {
-          next.push({ a: "7", b: "11" });
-          remB--;
-        } else if (remA > 0) {
-          next.push({ a: "11", b: "7" });
-          remA--;
-        } else {
-          next.push({ a: "", b: "" });
-        }
-      } else {
-        if (remA > 0 && remB > 1) {
-          next.push({ a: "7", b: "11" });
-          remB--;
-        } else if (remA > 0) {
-          next.push({ a: "11", b: "7" });
-          remA--;
-        } else if (remB > 0) {
-          next.push({ a: "7", b: "11" });
-          remB--;
-        } else {
-          next.push({ a: "", b: "" });
-        }
-      }
-    }
-    setSetRows(next);
   }
 
   async function handleSaveResult(e: React.FormEvent) {
@@ -220,7 +163,8 @@ export function AgotMatches() {
       return;
     }
 
-    const filledSets: MatchSet[] = [];
+    const filledForValidation: MatchSet[] = [];
+    const payloadSets: SetPointItem[] = [];
     for (let i = 0; i < setRows.length; i++) {
       const ra = setRows[i].a.trim();
       const rb = setRows[i].b.trim();
@@ -229,81 +173,49 @@ export function AgotMatches() {
         setModalError(`${i + 1}세트 점수를 양쪽 모두 입력해주세요.`);
         return;
       }
-      filledSets.push({
+      const sa = Number(ra);
+      const sb = Number(rb);
+      filledForValidation.push({
         setNumber: i + 1,
-        sideAScore: Number(ra),
-        sideBScore: Number(rb),
+        sideAScore: sa,
+        sideBScore: sb,
+      });
+      payloadSets.push({
+        setNumber: i + 1,
+        sideAPoint: sa,
+        sideBPoint: sb,
       });
     }
 
-    if (filledSets.length === 0) {
-      setModalError(
-        "현재 백엔드 API는 세트별 점수가 필요합니다. 아래 '세트 승수 기준 기본 점수 채우기' 버튼을 누르거나 세트별 점수를 입력해주세요.",
-      );
-      return;
-    }
-
-    const scored = scoreMatch(filledSets, bestOf);
-    if (scored.errors.length > 0) {
-      setModalError(scored.errors[0]);
-      return;
-    }
-    if (scored.sideAWins !== aWins || scored.sideBWins !== bWins) {
-      setModalError(
-        `입력한 세트 승수(${aWins}:${bWins})와 세트별 점수 합산(${scored.sideAWins}:${scored.sideBWins})이 일치하지 않습니다.`,
-      );
-      return;
+    // 세트별 점수를 하나라도 입력한 경우에는 11점제·듀스 규칙 및 세트 승수 일치 검증
+    if (filledForValidation.length > 0) {
+      const scored = scoreMatch(filledForValidation, bestOf);
+      if (scored.errors.length > 0) {
+        setModalError(scored.errors[0]);
+        return;
+      }
+      if (scored.sideAWins !== aWins || scored.sideBWins !== bWins) {
+        setModalError(
+          `입력한 세트 승수(${aWins}:${bWins})와 세트별 점수 합산(${scored.sideAWins}:${scored.sideBWins})이 일치하지 않습니다.`,
+        );
+        return;
+      }
     }
 
     setBusy(true);
     setModalError("");
     setFeedback("");
     try {
-      const existingByNum = new Map(
-        editingMatch.sets.map((s) => [s.setNumber, s]),
-      );
-      const toCreate: {
-        setNumber: number;
-        sideAPoint: number;
-        sideBPoint: number;
-      }[] = [];
-
-      for (const s of filledSets) {
-        const old = existingByNum.get(s.setNumber);
-        if (old?.setId) {
-          await api(
-            `/matches/${editingMatch.matchId}/sets/${old.setId}`,
-            json("PUT", {
-              setNumber: s.setNumber,
-              sideAPoint: s.sideAScore,
-              sideBPoint: s.sideBScore,
-            }),
-          );
-        } else {
-          toCreate.push({
-            setNumber: s.setNumber,
-            sideAPoint: s.sideAScore,
-            sideBPoint: s.sideBScore,
-          });
-        }
-      }
-
-      if (toCreate.length > 0) {
-        await api(
-          `/matches/${editingMatch.matchId}/sets`,
-          json("POST", { sets: toCreate }),
-        );
-      }
-
       await api(
-        `/matches/${editingMatch.matchId}/finalize`,
-        json("POST"),
-      ).catch(() => {});
+        `/matches/${editingMatch.matchId}/result`,
+        json("PUT", {
+          sideASets: aWins,
+          sideBSets: bWins,
+          sets: payloadSets,
+        }),
+      );
 
-      await queryClient.invalidateQueries({
-        queryKey: [`/competitions/${compId}/matches`],
-      });
-      await queryClient.invalidateQueries({ queryKey: ["/tournaments"] });
+      await queryClient.invalidateQueries();
       setFeedback(`${editingMatch.matchCode} 경기 결과가 저장되었습니다.`);
       setEditingMatch(null);
     } catch (err) {
@@ -316,7 +228,16 @@ export function AgotMatches() {
   function handleExportCsv() {
     downloadCsv(
       `AGOT_경기목록_${activeCompetition?.name || "전체"}.csv`,
-      ["경기번호", "단계", "회전/탁구대", "선수 A", "세트", "선수 B", "승자", "상태"],
+      [
+        "경기번호",
+        "단계",
+        "회전/탁구대",
+        "선수 A",
+        "세트",
+        "선수 B",
+        "승자",
+        "상태",
+      ],
       filteredMatches.map((m) => [
         m.matchCode,
         m.stageLabel,
@@ -355,11 +276,6 @@ export function AgotMatches() {
           </button>
         </div>
       </div>
-
-      <PendingApiBanner
-        endpoint="PUT /api/v1/matches/{matchId}/result"
-        description="세트별 점수 저장(POST /matches/{id}/sets) 및 경기 확정(/finalize)은 연동되어 있으며, 세트 승수 단독 입력 전용 API는 백엔드 추가 예정입니다."
-      />
 
       {feedback && (
         <div className="agot-notice-box" role="status" style={{ marginBottom: 14 }}>
@@ -458,9 +374,9 @@ export function AgotMatches() {
                 onChange={(e) => setGroupFilter(e.target.value)}
               >
                 <option value="ALL">전체</option>
-                {Array.from(groupsById.values()).map((g) => (
+                {groupOptions.map((g) => (
                   <option key={g.groupId} value={g.groupId}>
-                    {g.name}
+                    {g.groupName}
                   </option>
                 ))}
               </select>
@@ -516,13 +432,17 @@ export function AgotMatches() {
                           </span>
                         </td>
                         <td className="agot-no-print">
-                          <button
-                            type="button"
-                            className={`agot-btn sm ${isDone ? "" : "primary"}`}
-                            onClick={() => openResultModal(m)}
-                          >
-                            {isDone ? "수정" : "입력"}
-                          </button>
+                          {!m.isBye && (
+                            <button
+                              type="button"
+                              className={`agot-btn sm ${
+                                isDone ? "" : "primary"
+                              }`}
+                              onClick={() => openResultModal(m)}
+                            >
+                              {isDone ? "수정" : "입력"}
+                            </button>
+                          )}
                         </td>
                       </tr>
                     );
@@ -558,8 +478,8 @@ export function AgotMatches() {
               <strong>
                 {editingMatch.sideAName} vs {editingMatch.sideBName}
               </strong>{" "}
-              · {editingMatch.bestOf}전 {Math.floor(editingMatch.bestOf / 2) + 1}
-              선승
+              · {editingMatch.bestOf}전{" "}
+              {Math.floor(editingMatch.bestOf / 2) + 1}선승
             </div>
 
             <div className="agot-select-grid" style={{ marginBottom: 14 }}>
@@ -589,22 +509,10 @@ export function AgotMatches() {
               </div>
             </div>
 
-            <div
-              className="flex items-center justify-between gap-2 flex-wrap"
-              style={{ marginBottom: 10 }}
-            >
-              <p className="muted" style={{ fontSize: 12 }}>
-                세트별 점수를 입력할 경우 진행한 모든 세트를 적어야 합니다 (11점제,
-                10:10 이후 듀스 2점 차).
-              </p>
-              <button
-                type="button"
-                className="agot-btn sm"
-                onClick={autoFillStandardSetScores}
-              >
-                세트 승수 기준 기본 점수(11:7) 채우기
-              </button>
-            </div>
+            <p className="muted" style={{ fontSize: 12, marginBottom: 10 }}>
+              세트별 점수는 선택 입력입니다. 점수를 입력할 경우 진행한 모든 세트를
+              적어야 합니다 (11점제, 10:10 이후 듀스 2점 차).
+            </p>
 
             <div className="agot-table-wrap">
               <table className="agot-table">
