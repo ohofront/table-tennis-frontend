@@ -3,8 +3,8 @@ import { Providers } from "./providers";
 import { Shell } from "@/components/common/Shell";
 import "@/styles/globals.css";
 export const metadata: Metadata = {
-  title: { default: "PINGPONG | 탁구 경기 기록", template: "%s | PINGPONG" },
-  description: "탁구 경기 기록부터 선수 관리, 통계와 랭킹까지.",
+  title: { default: "AGOT PING PONG | 탁구대회 통합 운영 시스템", template: "%s | AGOT PING PONG" },
+  description: "대회 준비부터 조 편성, 경기 기록, 순위 및 입상자 관리까지.",
 };
 export default function RootLayout({
   children,
