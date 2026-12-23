@@ -188,10 +188,6 @@ export function Shell({ children }: { children: React.ReactNode }) {
             </div>
 
             <div className="account agot-topbar-right">
-            <span className="agot-sync-status">
-              <span className="agot-sync-dot" />
-              클라우드 연동 완료
-            </span>
 
               <Link href="/manual" className="agot-top-btn">
                 사용매뉴얼
@@ -201,7 +197,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
                   <>
                     <Link href="/mypage" className="agot-user-chip">
                   <span className="agot-avatar-circle">
-                    {(session.user.name || session.user.nickname || "운").slice(
+                    {(session.user.name || session.user.nickname).slice(
                         0,
                         1,
                     )}
@@ -209,9 +205,6 @@ export function Shell({ children }: { children: React.ReactNode }) {
                       <span className="agot-user-name">
                     {session.user.nickname || session.user.name}
                   </span>
-                      {session.user?.role === "ADMIN" && (
-                          <span className="agot-pill teal">관리자</span>
-                      )}
                     </Link>
 
                     <button
@@ -229,12 +222,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
                     <Link href="/login" className="agot-top-btn">
                       로그인
                     </Link>
-                    <Link
-                        href="/signup"
-                        className="agot-avatar-circle"
-                        title="회원가입"
-                    >
-                      운
+                    <Link href="/signup" className="agot-top-btn">
+                      회원가입
                     </Link>
                   </>
               )}
