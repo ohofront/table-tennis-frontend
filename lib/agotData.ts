@@ -136,6 +136,28 @@ export interface MemberRequest {
   userId?: number | null;
 }
 
+export type MemberBulkDuplicatePolicy = "SKIP" | "ALLOW" | "FAIL";
+
+export interface MemberBulkRequest {
+  members: MemberRequest[];
+  onDuplicate?: MemberBulkDuplicatePolicy;
+}
+
+export interface MemberBulkError {
+  index: number;
+  name: string;
+  message: string;
+}
+
+export interface MemberBulkResponse {
+  totalCount: number;
+  createdCount: number;
+  skippedCount: number;
+  failedCount: number;
+  created: MemberResponse[];
+  errors: MemberBulkError[];
+}
+
 export interface EventCriteriaResponse {
   criteriaId: number;
   category: "SINGLES" | "DOUBLES" | "MIXED_DOUBLES" | string;

@@ -13,30 +13,32 @@
     "format": "prettier --write app components hooks lib store styles tests middleware.ts"
   },
   "dependencies": {
+    "@hookform/resolvers": "^3.10.0",
+    "@tanstack/react-query": "^5.90.0",
+    "lucide-react": "^0.468.0",
     "next": "14.2.35",
     "react": "18.3.1",
     "react-dom": "18.3.1",
-    "@tanstack/react-query": "^5.90.0",
-    "zustand": "^5.0.8",
     "react-hook-form": "^7.62.0",
-    "@hookform/resolvers": "^3.10.0",
-    "zod": "^3.25.76",
+    "read-excel-file": "^9.3.32",
     "recharts": "^2.15.4",
-    "lucide-react": "^0.468.0"
+    "write-excel-file": "^4.1.23",
+    "zod": "^3.25.76",
+    "zustand": "^5.0.8"
   },
   "devDependencies": {
-    "typescript": "^5.9.2",
+    "@playwright/test": "^1.55.0",
     "@types/node": "^22.18.0",
     "@types/react": "^18.3.24",
     "@types/react-dom": "^18.3.7",
-    "tailwindcss": "^3.4.17",
-    "postcss": "^8.5.6",
     "autoprefixer": "^10.4.21",
     "eslint": "^8.57.1",
     "eslint-config-next": "14.2.35",
-    "vitest": "^3.2.4",
-    "@playwright/test": "^1.55.0",
-    "prettier": "^3.6.2"
+    "postcss": "^8.5.6",
+    "prettier": "^3.6.2",
+    "tailwindcss": "^3.4.17",
+    "typescript": "^5.9.2",
+    "vitest": "^3.2.4"
   },
   "packageManager": "pnpm@10.0.0"
 }

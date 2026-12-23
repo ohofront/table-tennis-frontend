@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Plus } from "lucide-react";
+import { Download, Plus, Upload } from "lucide-react";
 import { Modal } from "@/components/common/Modal";
 import { QueryState } from "@/components/common/QueryState";
 import { useList } from "@/hooks/useApi";
@@ -12,9 +12,20 @@ import {
   DIVISION_OPTIONS,
   OPEN_DIVISION_OPTIONS,
   downloadCsv,
+  type MemberBulkDuplicatePolicy,
+  type MemberBulkRequest,
+  type MemberBulkResponse,
   type MemberRequest,
   type MemberResponse,
 } from "@/lib/agotData";
+import {
+  MEMBER_BULK_MAX_BATCH,
+  downloadMemberExcelTemplate,
+  mapBulkResponseToRowResults,
+  parseMemberUploadFile,
+  type MemberBulkRowOutcome,
+  type ParsedMemberUploadRow,
+} from "@/lib/memberExcel";
 import { useAuth } from "@/store/auth";
 
 interface MemberFormState {
@@ -71,6 +82,224 @@ export function AgotMembers() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [feedback, setFeedback] = useState("");
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [uploadModalOpen, setUploadModalOpen] = useState(false);
+  const [uploadFileName, setUploadFileName] = useState("");
+  const [uploadRows, setUploadRows] = useState<ParsedMemberUploadRow[]>([]);
+  const [selectedRowNumbers, setSelectedRowNumbers] = useState<Set<number>>(
+      () => new Set(),
+  );
+  const [uploadRowResults, setUploadRowResults] = useState<
+      Record<number, MemberBulkRowOutcome>
+  >({});
+  const [duplicatePolicy, setDuplicatePolicy] =
+      useState<MemberBulkDuplicatePolicy>("SKIP");
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkProgress, setBulkProgress] = useState<{
+    done: number;
+    total: number;
+  } | null>(null);
+  const [uploadError, setUploadError] = useState("");
+  const [templateBusy, setTemplateBusy] = useState(false);
+
+  const selectableRows = uploadRows.filter((row) => {
+    const status = uploadRowResults[row.rowNumber]?.status;
+    return row.payload !== null && status !== "success" && status !== "skipped";
+  });
+  const validRowCount = uploadRows.filter((row) => row.payload !== null).length;
+  const errorRowCount = uploadRows.filter((row) => row.errors.length > 0).length;
+  const selectedRows = selectableRows.filter((row) =>
+      selectedRowNumbers.has(row.rowNumber),
+  );
+  const allSelectableChecked =
+      selectableRows.length > 0 &&
+      selectedRows.length === selectableRows.length;
+
+  async function handleDownloadTemplate() {
+    setError("");
+    setTemplateBusy(true);
+    try {
+      await downloadMemberExcelTemplate();
+    } catch (err) {
+      setError(
+          (err as Error).message || "엑셀 서식 다운로드에 실패했습니다.",
+      );
+    } finally {
+      setTemplateBusy(false);
+    }
+  }
+
+  function handleTriggerUpload() {
+    setError("");
+    setFeedback("");
+    if (!isAdmin) {
+      setError("관리자(ADMIN) 로그인 후 엑셀 일괄 업로드를 실행할 수 있습니다.");
+      return;
+    }
+    fileInputRef.current?.click();
+  }
+
+  async function handleUploadFileChange(
+      e: React.ChangeEvent<HTMLInputElement>,
+  ) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setError("");
+    setFeedback("");
+    setUploadError("");
+
+    try {
+      const parsed = await parseMemberUploadFile(file, members);
+      if (parsed.length === 0) {
+        setError(
+            "업로드한 파일에 등록할 선수 데이터가 없습니다. 서식의 2행부터 선수 정보를 입력해주세요.",
+        );
+        return;
+      }
+
+      const defaultSelected = new Set(
+          parsed
+              .filter((row) => row.payload !== null && !row.isSample)
+              .map((row) => row.rowNumber),
+      );
+
+      setUploadFileName(file.name);
+      setUploadRows(parsed);
+      setSelectedRowNumbers(defaultSelected);
+      setUploadRowResults({});
+      setBulkProgress(null);
+      setUploadModalOpen(true);
+    } catch (err) {
+      setError(
+          (err as Error).message ||
+              "엑셀 파일을 읽는 중 오류가 발생했습니다. 서식(.xlsx 또는 .csv)을 확인해주세요.",
+      );
+    } finally {
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  }
+
+  function closeUploadModal() {
+    if (bulkBusy) return;
+    setUploadModalOpen(false);
+    setUploadFileName("");
+    setUploadRows([]);
+    setSelectedRowNumbers(new Set());
+    setUploadRowResults({});
+    setBulkProgress(null);
+    setUploadError("");
+  }
+
+  function handleToggleRow(rowNumber: number) {
+    setSelectedRowNumbers((prev) => {
+      const next = new Set(prev);
+      if (next.has(rowNumber)) next.delete(rowNumber);
+      else next.add(rowNumber);
+      return next;
+    });
+  }
+
+  function handleToggleAllSelectable() {
+    if (allSelectableChecked) {
+      setSelectedRowNumbers(new Set());
+    } else {
+      setSelectedRowNumbers(
+          new Set(selectableRows.map((row) => row.rowNumber)),
+      );
+    }
+  }
+
+  async function handleBulkRegister() {
+    if (!isAdmin) {
+      setUploadError(
+          "관리자(ADMIN) 로그인 후 엑셀 일괄 업로드를 실행할 수 있습니다.",
+      );
+      return;
+    }
+
+    const targets = selectedRows.filter((row) => row.payload !== null);
+    if (targets.length === 0) {
+      setUploadError("등록할 선수를 1명 이상 선택해주세요.");
+      return;
+    }
+
+    setBulkBusy(true);
+    setUploadError("");
+    setBulkProgress({ done: 0, total: targets.length });
+
+    let createdCount = 0;
+    let skippedCount = 0;
+    let failedCount = 0;
+    const nextResults: Record<number, MemberBulkRowOutcome> = {
+      ...uploadRowResults,
+    };
+    const nextSelected = new Set(selectedRowNumbers);
+
+    for (let offset = 0; offset < targets.length; offset += MEMBER_BULK_MAX_BATCH) {
+      const chunk = targets.slice(offset, offset + MEMBER_BULK_MAX_BATCH);
+      const requestBody: MemberBulkRequest = {
+        members: chunk.map((row) => row.payload!),
+        onDuplicate: duplicatePolicy,
+      };
+
+      try {
+        const response = await api<MemberBulkResponse>(
+            "/members/bulk",
+            json("POST", requestBody),
+        );
+        const mapped = mapBulkResponseToRowResults(chunk, response);
+        Object.assign(nextResults, mapped);
+        for (const row of chunk) {
+          const outcome = mapped[row.rowNumber]?.status;
+          if (outcome === "success" || outcome === "skipped") {
+            nextSelected.delete(row.rowNumber);
+          }
+        }
+        createdCount += response.createdCount ?? 0;
+        skippedCount += response.skippedCount ?? 0;
+        failedCount += response.failedCount ?? 0;
+      } catch (err) {
+        const message = (err as Error).message || "일괄 등록 요청에 실패했습니다.";
+        for (const row of chunk) {
+          nextResults[row.rowNumber] = { status: "failed", message };
+        }
+        failedCount += chunk.length;
+      }
+
+      setUploadRowResults({ ...nextResults });
+      setBulkProgress({
+        done: Math.min(offset + chunk.length, targets.length),
+        total: targets.length,
+      });
+    }
+
+    setSelectedRowNumbers(nextSelected);
+    await queryClient.invalidateQueries();
+    setBulkBusy(false);
+    setBulkProgress(null);
+
+    const summaryParts = [`${createdCount}명 등록 완료`];
+    if (skippedCount > 0) summaryParts.push(`${skippedCount}명 중복 건너뜀`);
+    if (failedCount > 0) summaryParts.push(`${failedCount}명 실패`);
+
+    if (failedCount === 0) {
+      setFeedback(`엑셀 일괄 등록 완료: ${summaryParts.join(", ")}`);
+      setUploadModalOpen(false);
+      setUploadFileName("");
+      setUploadRows([]);
+      setSelectedRowNumbers(new Set());
+      setUploadRowResults({});
+    } else {
+      setUploadError(
+          `${summaryParts.join(", ")}. 실패 사유를 확인해주세요.`,
+      );
+      if (createdCount > 0 || skippedCount > 0) {
+        setFeedback(`엑셀 일괄 등록 일부 완료: ${summaryParts.join(", ")}`);
+      }
+    }
+  }
 
   function openCreate() {
     setEditingMember(null);
@@ -274,6 +503,34 @@ export function AgotMembers() {
                 onClick={() => setSearchInput("")}
             >
               초기화
+            </button>
+
+            <button
+                type="button"
+                className="agot-btn"
+                disabled={templateBusy}
+                onClick={() => void handleDownloadTemplate()}
+            >
+              <Download size={15} />
+              {templateBusy ? "생성 중…" : "엑셀 서식 다운로드"}
+            </button>
+
+            <input
+                ref={fileInputRef}
+                type="file"
+                accept=".xlsx,.csv"
+                style={{ display: "none" }}
+                onChange={(e) => void handleUploadFileChange(e)}
+            />
+
+            <button
+                type="button"
+                className="agot-btn"
+                disabled={bulkBusy}
+                onClick={handleTriggerUpload}
+            >
+              <Upload size={15} />
+              일괄 업로드
             </button>
           </form>
 
@@ -560,6 +817,258 @@ export function AgotMembers() {
                   </button>
                 </div>
               </form>
+            </Modal>
+        )}
+
+        {uploadModalOpen && (
+            <Modal
+                titleId="agot-member-upload-modal-title"
+                wide
+                onClose={closeUploadModal}
+            >
+              <div className="agot-modal-header">
+                <h2 id="agot-member-upload-modal-title">
+                  선수 엑셀 일괄 업로드 미리보기
+                </h2>
+                <button
+                    type="button"
+                    className="agot-modal-close"
+                    aria-label="닫기"
+                    disabled={bulkBusy}
+                    onClick={closeUploadModal}
+                >
+                  ×
+                </button>
+              </div>
+
+              <div
+                  style={{
+                    display: "flex",
+                    alignItems: "flex-end",
+                    justifyContent: "space-between",
+                    gap: 12,
+                    flexWrap: "wrap",
+                    marginBottom: 12,
+                  }}
+              >
+                <div className="agot-pill-row" style={{ marginTop: 0 }}>
+                  <span className="agot-pill">{uploadFileName}</span>
+                  <span className="agot-pill blue">전체 {uploadRows.length}행</span>
+                  <span className="agot-pill teal">등록 가능 {validRowCount}명</span>
+                  <span className="agot-pill teal">선택 {selectedRows.length}명</span>
+                  {errorRowCount > 0 && (
+                      <span className="agot-pill red">오류 {errorRowCount}행</span>
+                  )}
+                </div>
+
+                <div className="field" style={{ marginBottom: 0, minWidth: 220 }}>
+                  <label htmlFor="m-bulk-duplicate-policy">중복 처리 방식</label>
+                  <select
+                      id="m-bulk-duplicate-policy"
+                      value={duplicatePolicy}
+                      disabled={bulkBusy}
+                      onChange={(e) =>
+                          setDuplicatePolicy(
+                              e.target.value as MemberBulkDuplicatePolicy,
+                          )
+                      }
+                  >
+                    <option value="SKIP">중복 선수 건너뛰기 (권장)</option>
+                    <option value="ALLOW">중복 허용 (모두 등록)</option>
+                    <option value="FAIL">중복 시 실패 처리</option>
+                  </select>
+                </div>
+              </div>
+
+              {uploadRows.some((row) => row.isSample) && (
+                  <div
+                      className="agot-notice-box"
+                      style={{ marginTop: 0, marginBottom: 12 }}
+                  >
+                    예시 데이터 행은 기본 선택에서 제외되었습니다. 등록이 필요한
+                    경우에만 직접 체크해주세요.
+                  </div>
+              )}
+
+              {bulkProgress && (
+                  <div
+                      className="agot-notice-box"
+                      role="status"
+                      style={{ marginTop: 0, marginBottom: 12 }}
+                  >
+                    선수 일괄 등록 중… ({bulkProgress.done} / {bulkProgress.total})
+                  </div>
+              )}
+
+              <div
+                  className="agot-table-wrap"
+                  style={{
+                    maxHeight: 380,
+                    overflowY: "auto",
+                    border: "1px solid #e2e8f0",
+                    borderRadius: 8,
+                    marginBottom: 12,
+                  }}
+              >
+                <table className="agot-table">
+                  <thead>
+                  <tr>
+                    <th>
+                      <input
+                          type="checkbox"
+                          aria-label="전체 선택"
+                          checked={allSelectableChecked}
+                          disabled={bulkBusy || selectableRows.length === 0}
+                          onChange={handleToggleAllSelectable}
+                          style={{
+                            width: 16,
+                            height: 16,
+                            accentColor: "#0f766e",
+                          }}
+                      />
+                    </th>
+                    <th>행</th>
+                    <th>이름</th>
+                    <th>성별</th>
+                    <th>관내부수</th>
+                    <th>오픈부수</th>
+                    <th>소속 클럽</th>
+                    <th>출생연도</th>
+                    <th>관내</th>
+                    <th>희망부</th>
+                    <th>상태</th>
+                  </tr>
+                  </thead>
+                  <tbody>
+                  {uploadRows.map((row) => {
+                    const result = uploadRowResults[row.rowNumber];
+                    const isDone =
+                        result?.status === "success" ||
+                        result?.status === "skipped";
+                    const canSelect = row.payload !== null && !isDone;
+                    const checked = selectedRowNumbers.has(row.rowNumber);
+
+                    return (
+                        <tr key={row.rowNumber}>
+                          <td>
+                            <input
+                                type="checkbox"
+                                aria-label={`${row.rowNumber}행 선택`}
+                                checked={checked}
+                                disabled={bulkBusy || !canSelect}
+                                onChange={() => handleToggleRow(row.rowNumber)}
+                                style={{
+                                  width: 16,
+                                  height: 16,
+                                  accentColor: "#0f766e",
+                                }}
+                            />
+                          </td>
+                          <td>{row.rowNumber}</td>
+                          <td>
+                            <strong>{row.raw.name || "-"}</strong>
+                          </td>
+                          <td>
+                            {row.payload
+                                ? row.payload.gender === "F"
+                                    ? "여"
+                                    : "남"
+                                : row.raw.gender || "-"}
+                          </td>
+                          <td>{row.payload?.division || row.raw.division || "-"}</td>
+                          <td>
+                            {row.payload
+                                ? row.payload.openDivision || "-"
+                                : row.raw.openDivision || "-"}
+                          </td>
+                          <td>{row.payload?.clubName || row.raw.clubName || "-"}</td>
+                          <td>{row.payload?.birthYear || row.raw.birthYear || "-"}</td>
+                          <td>
+                            {row.payload
+                                ? row.payload.isLocal
+                                    ? "관내"
+                                    : "-"
+                                : row.raw.isLocal || "-"}
+                          </td>
+                          <td>
+                            {row.payload
+                                ? row.payload.isHopeEligible
+                                    ? "대상"
+                                    : "-"
+                                : row.raw.isHopeEligible || "-"}
+                          </td>
+                          <td>
+                            {result?.status === "success" ? (
+                                <span className="agot-pill teal">등록 완료</span>
+                            ) : result?.status === "skipped" ? (
+                                <>
+                                  <span className="agot-pill amber">중복 건너뜀</span>
+                                  {result.message && (
+                                      <span className="agot-table-sub">
+                                        {result.message}
+                                      </span>
+                                  )}
+                                </>
+                            ) : result?.status === "failed" ? (
+                                <>
+                                  <span className="agot-pill red">등록 실패</span>
+                                  <span className="agot-table-sub">
+                                    {result.message}
+                                  </span>
+                                </>
+                            ) : row.errors.length > 0 ? (
+                                <>
+                                  <span className="agot-pill red">오류</span>
+                                  <span className="agot-table-sub">
+                                    {row.errors.join(" / ")}
+                                  </span>
+                                </>
+                            ) : row.isSample ? (
+                                <span className="agot-pill">예시 행</span>
+                            ) : row.warnings.length > 0 ? (
+                                <>
+                                  <span className="agot-pill amber">중복 주의</span>
+                                  <span className="agot-table-sub">
+                                    {row.warnings.join(" / ")}
+                                  </span>
+                                </>
+                            ) : (
+                                <span className="agot-pill teal">등록 가능</span>
+                            )}
+                          </td>
+                        </tr>
+                    );
+                  })}
+                  </tbody>
+                </table>
+              </div>
+
+              {uploadError && (
+                  <p className="alert" role="alert">
+                    {uploadError}
+                  </p>
+              )}
+
+              <div className="agot-modal-footer">
+                <button
+                    type="button"
+                    className="agot-btn"
+                    disabled={bulkBusy}
+                    onClick={closeUploadModal}
+                >
+                  취소
+                </button>
+                <button
+                    type="button"
+                    className="agot-btn primary"
+                    disabled={bulkBusy || selectedRows.length === 0}
+                    onClick={() => void handleBulkRegister()}
+                >
+                  {bulkBusy
+                      ? `등록 중… (${bulkProgress?.done ?? 0}/${bulkProgress?.total ?? selectedRows.length})`
+                      : `${selectedRows.length}명 일괄 등록`}
+                </button>
+              </div>
             </Modal>
         )}
       </div>
