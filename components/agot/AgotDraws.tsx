@@ -1,14 +1,30 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useApi } from "@/hooks/useApi";
+import { Plus, Trash2, Users, X } from "lucide-react";
+import { useApi, useList } from "@/hooks/useApi";
 import { ApiError, api, json } from "@/lib/api";
 import { useActiveTournament } from "@/store/agot";
-import type { DrawFormatCode, DrawResponse } from "@/lib/agotData";
+import type {
+  DrawFormatCode,
+  DrawGenerateRequest,
+  DrawResponse,
+  EntryResponse,
+} from "@/lib/agotData";
 import { TournamentCompetitionBar } from "@/components/agot/TournamentCompetitionBar";
 import { QueryState } from "@/components/common/QueryState";
 import { useAuth } from "@/store/auth";
+
+interface AttendedPlayerItem {
+  entryId: number;
+  memberId: number;
+  name: string;
+  gender: string;
+  division: string;
+  openDivision?: string | null;
+  clubName?: string;
+}
 
 export function AgotDraws() {
   const queryClient = useQueryClient();
@@ -29,6 +45,21 @@ export function AgotDraws() {
   const drawQuery = useApi<DrawResponse>(drawPath, Boolean(compId));
   const draw = drawQuery.data;
 
+  const isIndividualTeamMode = Boolean(draw?.individualTeamMode);
+  const attendedIndividualCount = draw?.attendedIndividualCount ?? 0;
+  const expectedAutoTeamCount = draw?.expectedAutoTeamCount ?? null;
+  const autoTeamFormationPossible = Boolean(draw?.autoTeamFormationPossible);
+  const expectedAutoTeamSizes = draw?.expectedAutoTeamSizes ?? [];
+
+  const individualEntriesPath =
+    compId && isIndividualTeamMode
+      ? `/competitions/${compId}/entries?entryKind=INDIVIDUAL&teamGenerationType=MANUAL`
+      : "";
+  const individualEntriesQuery = useList<EntryResponse>(
+    individualEntriesPath,
+    Boolean(individualEntriesPath),
+  );
+
   const [format, setFormat] = useState<DrawFormatCode>("GROUP_THEN_KNOCKOUT");
   const [groupCount, setGroupCount] = useState(2);
   const [qualifyCount, setQualifyCount] = useState(2);
@@ -37,6 +68,17 @@ export function AgotDraws() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [feedback, setFeedback] = useState("");
+
+  // 단체전 개인 선등록 모드: 자동 / 수동 팀 편성 상태
+  const [teamFormationMode, setTeamFormationMode] = useState<"AUTO" | "MANUAL">(
+    "AUTO",
+  );
+  const [manualTeams, setManualTeams] = useState<number[][]>([[], []]);
+  const [activeTeamIndex, setActiveTeamIndex] = useState(0);
+  const [checkedUnassignedIds, setCheckedUnassignedIds] = useState<number[]>(
+    [],
+  );
+  const [playerKeyword, setPlayerKeyword] = useState("");
 
   useEffect(() => {
     const s = draw?.settings;
@@ -54,33 +96,241 @@ export function AgotDraws() {
     if (s.tableCount) setTableCount(s.tableCount);
   }, [compId, draw?.settings]);
 
+  // 종목 변경 시 수동 팀 편성 상태 초기화
+  useEffect(() => {
+    setManualTeams([[], []]);
+    setActiveTeamIndex(0);
+    setCheckedUnassignedIds([]);
+    setPlayerKeyword("");
+    setError("");
+    setFeedback("");
+    setTeamFormationMode("AUTO");
+  }, [compId]);
+
+  // 4~5명 자동 편성이 불가한 인원일 때 수동 팀 편성 모드로 안내/전환
+  useEffect(() => {
+    if (isIndividualTeamMode && draw?.autoTeamFormationPossible === false) {
+      setTeamFormationMode("MANUAL");
+    }
+  }, [compId, isIndividualTeamMode, draw?.autoTeamFormationPossible]);
+
+  useEffect(() => {
+    if (!feedback) return;
+    const timer = setTimeout(() => setFeedback(""), 5000);
+    return () => clearTimeout(timer);
+  }, [feedback]);
+
+  const attendedPlayers: AttendedPlayerItem[] = useMemo(() => {
+    return (individualEntriesQuery.data ?? [])
+      .filter((entry) => entry.attended && entry.members && entry.members.length > 0)
+      .map((entry) => ({
+        entryId: entry.entryId,
+        memberId: entry.members[0].memberId,
+        name: entry.members[0].name,
+        gender: entry.members[0].gender,
+        division: entry.members[0].division,
+        openDivision: entry.members[0].openDivision,
+        clubName: entry.members[0].clubName,
+      }));
+  }, [individualEntriesQuery.data]);
+
+  const playerById = useMemo(() => {
+    const map = new Map<number, AttendedPlayerItem>();
+    for (const p of attendedPlayers) {
+      map.set(p.memberId, p);
+    }
+    return map;
+  }, [attendedPlayers]);
+
+  // 출석 목록이 변경되면 미출석된 선수는 수동 팀 배정에서 자동 제거
+  useEffect(() => {
+    if (!individualEntriesQuery.data) return;
+    setManualTeams((prev) => {
+      let changed = false;
+      const next = prev.map((team) => {
+        const filtered = team.filter((id) => playerById.has(id));
+        if (filtered.length !== team.length) changed = true;
+        return filtered;
+      });
+      return changed ? next : prev;
+    });
+    setCheckedUnassignedIds((prev) => prev.filter((id) => playerById.has(id)));
+  }, [individualEntriesQuery.data, playerById]);
+
+  const assignedMemberIds = useMemo(() => {
+    const set = new Set<number>();
+    for (const team of manualTeams) {
+      for (const id of team) set.add(id);
+    }
+    return set;
+  }, [manualTeams]);
+
+  const unassignedPlayers = useMemo(() => {
+    return attendedPlayers.filter((p) => !assignedMemberIds.has(p.memberId));
+  }, [attendedPlayers, assignedMemberIds]);
+
+  const filteredUnassignedPlayers = useMemo(() => {
+    const kw = playerKeyword.trim().toLowerCase();
+    if (!kw) return unassignedPlayers;
+    return unassignedPlayers.filter(
+      (p) =>
+        p.name.toLowerCase().includes(kw) ||
+        (p.clubName || "").toLowerCase().includes(kw) ||
+        p.division.toLowerCase().includes(kw) ||
+        (p.openDivision || "").toLowerCase().includes(kw),
+    );
+  }, [unassignedPlayers, playerKeyword]);
+
+  const underfilledTeamNumbers = useMemo(
+    () =>
+      manualTeams
+        .map((team, idx) => (team.length < 2 ? idx + 1 : null))
+        .filter((n): n is number => n !== null),
+    [manualTeams],
+  );
+
+  const isManualTeamsValid =
+    manualTeams.length >= 2 && underfilledTeamNumbers.length === 0;
+
+  function handleAddManualTeam() {
+    setManualTeams((prev) => {
+      const next = [...prev, []];
+      setActiveTeamIndex(next.length - 1);
+      return next;
+    });
+  }
+
+  function handleRemoveManualTeam(teamIdx: number) {
+    if (manualTeams.length <= 2) return;
+    setManualTeams((prev) => prev.filter((_, i) => i !== teamIdx));
+    setActiveTeamIndex((prev) => {
+      if (prev >= teamIdx && prev > 0) return prev - 1;
+      return prev;
+    });
+  }
+
+  function handleClearManualTeam(teamIdx: number) {
+    setManualTeams((prev) =>
+      prev.map((team, i) => (i === teamIdx ? [] : team)),
+    );
+  }
+
+  function handleAssignPlayerToTeam(memberId: number, targetIdx: number) {
+    setManualTeams((prev) =>
+      prev.map((team, idx) => {
+        const without = team.filter((id) => id !== memberId);
+        if (idx === targetIdx) {
+          return [...without, memberId];
+        }
+        return without;
+      }),
+    );
+    setCheckedUnassignedIds((prev) => prev.filter((id) => id !== memberId));
+  }
+
+  function handleAssignCheckedToActiveTeam() {
+    if (checkedUnassignedIds.length === 0) return;
+    const targetIdx = Math.min(activeTeamIndex, manualTeams.length - 1);
+    const idSet = new Set(checkedUnassignedIds);
+    setManualTeams((prev) =>
+      prev.map((team, idx) => {
+        const without = team.filter((id) => !idSet.has(id));
+        if (idx === targetIdx) {
+          return [...without, ...checkedUnassignedIds];
+        }
+        return without;
+      }),
+    );
+    setCheckedUnassignedIds([]);
+  }
+
+  function handleRemovePlayerFromTeam(memberId: number, teamIdx: number) {
+    setManualTeams((prev) =>
+      prev.map((team, idx) =>
+        idx === teamIdx ? team.filter((id) => id !== memberId) : team,
+      ),
+    );
+  }
+
+  function handleMovePlayer(
+    memberId: number,
+    fromIdx: number,
+    toIdx: number,
+  ) {
+    if (fromIdx === toIdx) return;
+    handleAssignPlayerToTeam(memberId, toIdx);
+  }
+
   async function executeGenerate(force = false) {
     if (!activeCompetition) return;
     if (!isAdmin) {
       setError("관리자(ADMIN) 로그인 후 대진표를 생성할 수 있습니다.");
       return;
     }
+
+    const useManualTeams =
+      isIndividualTeamMode && teamFormationMode === "MANUAL";
+
+    if (useManualTeams) {
+      if (manualTeams.length < 2) {
+        setError("수동 팀 편성은 최소 2팀 이상 구성해야 합니다.");
+        return;
+      }
+      if (underfilledTeamNumbers.length > 0) {
+        setError(
+          `각 팀은 최소 2명 이상 배정해야 합니다. (인원 부족: ${underfilledTeamNumbers
+            .map((n) => `${n}팀`)
+            .join(", ")})`,
+        );
+        return;
+      }
+      const seen = new Set<number>();
+      for (const team of manualTeams) {
+        for (const id of team) {
+          if (seen.has(id)) {
+            setError("동일한 선수가 여러 팀에 중복 배정되었습니다.");
+            return;
+          }
+          seen.add(id);
+        }
+      }
+    }
+
+    const payload: DrawGenerateRequest = {
+      format,
+      groupCount: Math.max(1, groupCount),
+      qualifyPerGroup: Math.max(1, qualifyCount),
+      bestOf,
+      tableCount: Math.max(1, tableCount),
+      spreadSameClub: true,
+      regenerate: true,
+      force,
+      ...(useManualTeams ? { manualTeams } : {}),
+    };
+
     setBusy(true);
     setError("");
     setFeedback("");
     try {
       await api<DrawResponse>(
         `/competitions/${compId}/draw`,
-        json("POST", {
-          format,
-          groupCount: Math.max(1, groupCount),
-          qualifyPerGroup: Math.max(1, qualifyCount),
-          bestOf,
-          tableCount: Math.max(1, tableCount),
-          spreadSameClub: true,
-          regenerate: true,
-          force,
-        }),
+        json("POST", payload),
       );
       await queryClient.invalidateQueries();
-      setFeedback("조 편성 및 대진표가 생성되었습니다.");
+      setFeedback(
+        useManualTeams
+          ? `수동 편성 ${manualTeams.length}팀으로 조 편성 및 대진표가 생성되었습니다.`
+          : "조 편성 및 대진표가 생성되었습니다.",
+      );
     } catch (err) {
-      if (err instanceof ApiError && err.status === 409 && !force) {
+      if (
+        err instanceof ApiError &&
+        err.status === 409 &&
+        !force &&
+        draw?.hasDraw &&
+        !err.message.includes("중복") &&
+        !err.message.includes("혼합")
+      ) {
         setBusy(false);
         if (
           confirm(
@@ -91,7 +341,11 @@ export function AgotDraws() {
         }
         return;
       }
-      setError((err as Error).message || "대진표 생성에 실패했습니다.");
+      const message =
+        err instanceof ApiError
+          ? err.message
+          : (err as Error).message || "대진표 생성에 실패했습니다.";
+      setError(message);
     } finally {
       setBusy(false);
     }
@@ -103,7 +357,10 @@ export function AgotDraws() {
       setError("관리자(ADMIN) 로그인 후 대진을 초기화할 수 있습니다.");
       return;
     }
-    if (!force && !confirm("기존 조 편성과 생성된 경기를 모두 초기화하시겠습니까?")) {
+    const confirmMsg = isIndividualTeamMode
+      ? "기존 조 편성, 생성된 경기 및 자동 생성된 팀을 초기화하시겠습니까?\n(개인 선등록 명단은 보존됩니다.)"
+      : "기존 조 편성과 생성된 경기를 모두 초기화하시겠습니까?";
+    if (!force && !confirm(confirmMsg)) {
       return;
     }
     setBusy(true);
@@ -128,7 +385,11 @@ export function AgotDraws() {
         }
         return;
       }
-      setError((err as Error).message || "대진 초기화에 실패했습니다.");
+      const message =
+        err instanceof ApiError
+          ? err.message
+          : (err as Error).message || "대진 초기화에 실패했습니다.";
+      setError(message);
     } finally {
       setBusy(false);
     }
@@ -159,7 +420,11 @@ export function AgotDraws() {
       </div>
 
       {feedback && (
-        <div className="agot-notice-box" role="status" style={{ marginBottom: 14 }}>
+        <div
+          className="agot-notice-box"
+          role="status"
+          style={{ marginBottom: 14 }}
+        >
           {feedback}
         </div>
       )}
@@ -186,12 +451,82 @@ export function AgotDraws() {
         {/* 대진 생성 설정 */}
         <section className="agot-card">
           <div className="agot-card-header">
-            <h2>대진 생성 설정</h2>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <h2>대진 생성 설정</h2>
+              {isIndividualTeamMode && (
+                <span className="agot-pill blue">단체전 개인 선등록 모드</span>
+              )}
+            </div>
+            {isIndividualTeamMode && (
+              <div
+                className="agot-row-actions agot-no-print"
+                role="tablist"
+                aria-label="팀 편성 방식 선택"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={teamFormationMode === "AUTO"}
+                  className={`agot-btn sm ${
+                    teamFormationMode === "AUTO" ? "primary" : ""
+                  }`}
+                  onClick={() => {
+                    setError("");
+                    setTeamFormationMode("AUTO");
+                  }}
+                >
+                  자동 팀 편성 (4~5명)
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={teamFormationMode === "MANUAL"}
+                  className={`agot-btn sm ${
+                    teamFormationMode === "MANUAL" ? "primary" : ""
+                  }`}
+                  style={
+                    !autoTeamFormationPossible && teamFormationMode !== "MANUAL"
+                      ? { borderColor: "#f59e0b", color: "#b45309" }
+                      : undefined
+                  }
+                  onClick={() => {
+                    setError("");
+                    setTeamFormationMode("MANUAL");
+                  }}
+                >
+                  <Users size={14} /> 수동 팀 편성
+                </button>
+              </div>
+            )}
           </div>
 
-          <div className="agot-notice-box" style={{ marginTop: 0, marginBottom: 16 }}>
-            출석 확인된 참가팀만 포함됩니다. 생성한 후 참가자 변경은 대진 초기화가 필요합니다.
+          <div
+            className="agot-notice-box"
+            style={{ marginTop: 0, marginBottom: 16 }}
+          >
+            {isIndividualTeamMode
+              ? "출석 확인된 개인 참가자를 기준으로 부수/클럽을 고려해 4~5명씩 팀이 자동 편성된 후 대진표가 생성됩니다."
+              : "출석 확인된 참가팀만 포함됩니다. 생성한 후 참가자 변경은 대진 초기화가 필요합니다."}
           </div>
+
+          {isIndividualTeamMode &&
+            !autoTeamFormationPossible &&
+            teamFormationMode === "AUTO" && (
+              <div className="agot-api-notice" style={{ marginBottom: 16 }}>
+                <span>
+                  현재 출석 확인 선수({attendedIndividualCount}명)는 4~5명 단위
+                  자동 분배가 불가능합니다. 아래{" "}
+                  <strong>수동 팀 편성</strong> 모드로 팀을 직접 구성해주세요.
+                </span>
+                <button
+                  type="button"
+                  className="agot-btn sm primary"
+                  onClick={() => setTeamFormationMode("MANUAL")}
+                >
+                  수동 팀 편성 열기
+                </button>
+              </div>
+            )}
 
           <div className="agot-select-grid3" style={{ marginBottom: 14 }}>
             <div className="field">
@@ -263,30 +598,518 @@ export function AgotDraws() {
             </div>
 
             <div className="field">
-              <span>출석 확인 팀</span>
-              <div
-                style={{
-                  minHeight: 43,
-                  display: "flex",
-                  alignItems: "center",
-                  fontSize: 20,
-                  fontWeight: 800,
-                  color: "#0f766e",
-                }}
-              >
-                {attendedEntryCount}팀
-              </div>
+              <span>
+                {isIndividualTeamMode ? "출석 확인 선수" : "출석 확인 팀"}
+              </span>
+              {isIndividualTeamMode ? (
+                <div
+                  style={{
+                    minHeight: 43,
+                    display: "flex",
+                    flexDirection: "column",
+                    justifyContent: "center",
+                    gap: 4,
+                  }}
+                >
+                  <div
+                    style={{
+                      fontSize: 20,
+                      fontWeight: 800,
+                      color: "#0f766e",
+                      lineHeight: 1.2,
+                    }}
+                  >
+                    {attendedIndividualCount}명
+                  </div>
+                  {autoTeamFormationPossible ? (
+                    <span className="agot-pill teal" style={{ width: "fit-content" }}>
+                      자동 편성 예정: {expectedAutoTeamCount ?? 0}팀 (
+                      {expectedAutoTeamSizes.map((s) => `${s}명`).join(", ")})
+                    </span>
+                  ) : (
+                    <span className="agot-pill amber" style={{ width: "fit-content" }}>
+                      4~5명 자동 편성 불가 (수동 팀 편성 필요)
+                    </span>
+                  )}
+                </div>
+              ) : (
+                <div
+                  style={{
+                    minHeight: 43,
+                    display: "flex",
+                    alignItems: "center",
+                    fontSize: 20,
+                    fontWeight: 800,
+                    color: "#0f766e",
+                  }}
+                >
+                  {attendedEntryCount}팀
+                </div>
+              )}
             </div>
           </div>
+
+          {/* 수동 팀 편성 패널 */}
+          {isIndividualTeamMode && teamFormationMode === "MANUAL" && (
+            <div
+              className="agot-no-print"
+              style={{
+                border: "1px solid #cbd5e1",
+                borderRadius: 10,
+                padding: 16,
+                marginBottom: 18,
+                background: "#f8fafc",
+              }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 10,
+                  flexWrap: "wrap",
+                  marginBottom: 12,
+                }}
+              >
+                <div>
+                  <h3 style={{ fontSize: 14.5, fontWeight: 800, color: "#0f172a" }}>
+                    수동 팀 편성 ({manualTeams.length}팀 구성 · 배정{" "}
+                    {assignedMemberIds.size}명 / 출석 {attendedPlayers.length}명)
+                  </h3>
+                  <p style={{ fontSize: 12, color: "#64748b", marginTop: 2 }}>
+                    각 팀은 최소 2명 이상, 전체 최소 2팀 이상 구성해야 합니다.
+                    동일 선수는 중복 배정되지 않습니다.
+                  </p>
+                </div>
+                <div className="agot-row-actions">
+                  <button
+                    type="button"
+                    className="agot-btn sm primary"
+                    onClick={handleAddManualTeam}
+                  >
+                    <Plus size={14} /> 팀 추가
+                  </button>
+                  <button
+                    type="button"
+                    className="agot-btn sm"
+                    onClick={() => {
+                      setManualTeams([[], []]);
+                      setActiveTeamIndex(0);
+                      setCheckedUnassignedIds([]);
+                    }}
+                  >
+                    배정 초기화
+                  </button>
+                </div>
+              </div>
+
+              {individualEntriesQuery.isPending ? (
+                <div className="empty" style={{ minHeight: 90 }}>
+                  출석 확인된 선수 목록을 불러오는 중입니다…
+                </div>
+              ) : attendedPlayers.length === 0 ? (
+                <div className="agot-api-notice" style={{ marginBottom: 0 }}>
+                  출석 확인된 개인 선등록 선수가 없습니다. 먼저{" "}
+                  <strong>종목별 참가 등록</strong> 화면에서 선수 등록 및 출석
+                  체크를 진행해주세요.
+                </div>
+              ) : (
+                <div className="agot-two-col" style={{ marginBottom: 0 }}>
+                  {/* 좌측: 미배정 선수 목록 */}
+                  <div
+                    style={{
+                      background: "#ffffff",
+                      border: "1px solid #e2e8f0",
+                      borderRadius: 9,
+                      padding: 14,
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 8,
+                        flexWrap: "wrap",
+                        marginBottom: 10,
+                      }}
+                    >
+                      <strong style={{ fontSize: 13.5, color: "#0f172a" }}>
+                        미배정 선수 ({unassignedPlayers.length}명)
+                      </strong>
+                      {checkedUnassignedIds.length > 0 && (
+                        <button
+                          type="button"
+                          className="agot-btn sm primary"
+                          onClick={handleAssignCheckedToActiveTeam}
+                        >
+                          선택 {checkedUnassignedIds.length}명 →{" "}
+                          {Math.min(activeTeamIndex, manualTeams.length - 1) + 1}
+                          팀 배정
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="field" style={{ marginBottom: 10 }}>
+                      <input
+                        type="text"
+                        value={playerKeyword}
+                        onChange={(e) => setPlayerKeyword(e.target.value)}
+                        placeholder="미배정 선수 검색 (이름, 부수, 소속)"
+                        style={{ minHeight: 36, padding: "6px 10px", fontSize: 12.5 }}
+                      />
+                    </div>
+
+                    {filteredUnassignedPlayers.length === 0 ? (
+                      <div
+                        className="agot-notice-box"
+                        style={{ marginTop: 0, fontSize: 12 }}
+                      >
+                        {unassignedPlayers.length === 0
+                          ? "출석 확인된 모든 선수가 팀에 배정되었습니다."
+                          : "검색 조건에 맞는 미배정 선수가 없습니다."}
+                      </div>
+                    ) : (
+                      <div
+                        style={{
+                          maxHeight: 300,
+                          overflowY: "auto",
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: 6,
+                        }}
+                      >
+                        {filteredUnassignedPlayers.map((player) => {
+                          const checked = checkedUnassignedIds.includes(
+                            player.memberId,
+                          );
+                          return (
+                            <div
+                              key={player.memberId}
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "space-between",
+                                gap: 8,
+                                padding: "8px 10px",
+                                border: "1px solid #e2e8f0",
+                                borderRadius: 7,
+                                background: checked ? "#f0fdfa" : "#ffffff",
+                                flexWrap: "wrap",
+                              }}
+                            >
+                              <label
+                                style={{
+                                  display: "flex",
+                                  alignItems: "center",
+                                  gap: 8,
+                                  cursor: "pointer",
+                                  flex: 1,
+                                  minWidth: 140,
+                                }}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  style={{
+                                    width: 15,
+                                    height: 15,
+                                    accentColor: "#0f766e",
+                                  }}
+                                  onChange={(e) => {
+                                    setCheckedUnassignedIds((prev) =>
+                                      e.target.checked
+                                        ? [...prev, player.memberId]
+                                        : prev.filter(
+                                            (id) => id !== player.memberId,
+                                          ),
+                                    );
+                                  }}
+                                />
+                                <div>
+                                  <div style={{ fontSize: 13, fontWeight: 700, color: "#0f172a" }}>
+                                    {player.name}
+                                  </div>
+                                  <div style={{ fontSize: 11.5, color: "#64748b" }}>
+                                    {player.division}
+                                    {player.openDivision
+                                      ? ` (오픈 ${player.openDivision})`
+                                      : ""}
+                                    {player.clubName
+                                      ? ` · ${player.clubName}`
+                                      : ""}
+                                  </div>
+                                </div>
+                              </label>
+                              <div className="agot-row-actions">
+                                {manualTeams.map((_, teamIdx) => (
+                                  <button
+                                    key={teamIdx}
+                                    type="button"
+                                    className={`agot-btn sm ${
+                                      activeTeamIndex === teamIdx ? "primary" : ""
+                                    }`}
+                                    style={{ padding: "3px 8px", fontSize: 11 }}
+                                    onClick={() =>
+                                      handleAssignPlayerToTeam(
+                                        player.memberId,
+                                        teamIdx,
+                                      )
+                                    }
+                                  >
+                                    {teamIdx + 1}팀
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 우측: 팀별 배정 카드 */}
+                  <div
+                    style={{
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 10,
+                    }}
+                  >
+                    {manualTeams.map((teamMemberIds, teamIdx) => {
+                      const isActive = activeTeamIndex === teamIdx;
+                      const isValidSize = teamMemberIds.length >= 2;
+                      return (
+                        <div
+                          key={teamIdx}
+                          onClick={() => setActiveTeamIndex(teamIdx)}
+                          style={{
+                            background: "#ffffff",
+                            border: isActive
+                              ? "2px solid #0f766e"
+                              : "1px solid #e2e8f0",
+                            borderRadius: 9,
+                            padding: 12,
+                            cursor: "pointer",
+                          }}
+                        >
+                          <div
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                              gap: 8,
+                              marginBottom: 8,
+                            }}
+                          >
+                            <div
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                gap: 6,
+                              }}
+                            >
+                              <strong style={{ fontSize: 13.5, color: "#0f172a" }}>
+                                {teamIdx + 1}팀
+                              </strong>
+                              <span
+                                className={`agot-pill ${
+                                  isValidSize ? "teal" : "amber"
+                                }`}
+                              >
+                                {teamMemberIds.length}명
+                                {!isValidSize ? " (최소 2명)" : ""}
+                              </span>
+                              {isActive && (
+                                <span className="agot-pill blue">선택됨</span>
+                              )}
+                            </div>
+                            <div
+                              className="agot-row-actions"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              {teamMemberIds.length > 0 && (
+                                <button
+                                  type="button"
+                                  className="agot-btn sm"
+                                  style={{ padding: "2px 7px", fontSize: 11 }}
+                                  onClick={() => handleClearManualTeam(teamIdx)}
+                                >
+                                  비우기
+                                </button>
+                              )}
+                              {manualTeams.length > 2 && (
+                                <button
+                                  type="button"
+                                  className="agot-btn sm danger-outline"
+                                  style={{ padding: "2px 7px", fontSize: 11 }}
+                                  aria-label={`${teamIdx + 1}팀 삭제`}
+                                  onClick={() =>
+                                    handleRemoveManualTeam(teamIdx)
+                                  }
+                                >
+                                  <Trash2 size={12} />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          {teamMemberIds.length === 0 ? (
+                            <p style={{ fontSize: 12, color: "#94a3b8" }}>
+                              좌측 미배정 선수에서 <strong>{teamIdx + 1}팀</strong>{" "}
+                              버튼을 눌러 배정하세요.
+                            </p>
+                          ) : (
+                            <div
+                              style={{
+                                display: "flex",
+                                flexDirection: "column",
+                                gap: 5,
+                              }}
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              {teamMemberIds.map((mid) => {
+                                const p = playerById.get(mid);
+                                return (
+                                  <div
+                                    key={mid}
+                                    style={{
+                                      display: "flex",
+                                      alignItems: "center",
+                                      justifyContent: "space-between",
+                                      gap: 6,
+                                      padding: "5px 8px",
+                                      borderRadius: 6,
+                                      background: "#f8fafc",
+                                      border: "1px solid #eef2f6",
+                                      fontSize: 12.5,
+                                    }}
+                                  >
+                                    <div>
+                                      <strong>{p?.name ?? `선수 #${mid}`}</strong>
+                                      {p && (
+                                        <span
+                                          style={{
+                                            color: "#64748b",
+                                            marginLeft: 6,
+                                            fontSize: 11.5,
+                                          }}
+                                        >
+                                          {p.division}
+                                          {p.clubName ? ` · ${p.clubName}` : ""}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="agot-row-actions">
+                                      <select
+                                        aria-label={`${p?.name ?? mid} 팀 이동`}
+                                        value={teamIdx}
+                                        onChange={(e) =>
+                                          handleMovePlayer(
+                                            mid,
+                                            teamIdx,
+                                            Number(e.target.value),
+                                          )
+                                        }
+                                        style={{
+                                          minHeight: 26,
+                                          padding: "2px 6px",
+                                          fontSize: 11,
+                                          width: "auto",
+                                        }}
+                                      >
+                                        {manualTeams.map((_, idx) => (
+                                          <option key={idx} value={idx}>
+                                            {idx + 1}팀
+                                          </option>
+                                        ))}
+                                      </select>
+                                      <button
+                                        type="button"
+                                        className="agot-btn sm"
+                                        style={{
+                                          padding: "2px 6px",
+                                          fontSize: 11,
+                                        }}
+                                        aria-label={`${p?.name ?? mid} 배정 해제`}
+                                        onClick={() =>
+                                          handleRemovePlayerFromTeam(
+                                            mid,
+                                            teamIdx,
+                                          )
+                                        }
+                                      >
+                                        <X size={12} />
+                                      </button>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* 수동 편성 검증 요약 */}
+              <div
+                style={{
+                  marginTop: 12,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 8,
+                  flexWrap: "wrap",
+                  fontSize: 12,
+                }}
+              >
+                {isManualTeamsValid ? (
+                  <span className="agot-pill teal">
+                    편성 조건 충족: {manualTeams.length}팀 (
+                    {manualTeams.map((t) => `${t.length}명`).join(", ")})
+                  </span>
+                ) : (
+                  <span className="agot-pill amber">
+                    편성 미완료:{" "}
+                    {manualTeams.length < 2
+                      ? "최소 2팀 이상 필요"
+                      : `${underfilledTeamNumbers
+                          .map((n) => `${n}팀`)
+                          .join(", ")}에 최소 2명 이상 배정 필요`}
+                  </span>
+                )}
+                {unassignedPlayers.length > 0 && (
+                  <span style={{ color: "#64748b" }}>
+                    미배정 출석 선수 {unassignedPlayers.length}명 남음
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
 
           <div className="agot-row-actions agot-no-print">
             <button
               type="button"
               className="agot-btn primary"
-              disabled={!activeCompetition || busy}
+              disabled={
+                !activeCompetition ||
+                busy ||
+                (isIndividualTeamMode &&
+                  teamFormationMode === "MANUAL" &&
+                  !isManualTeamsValid)
+              }
               onClick={() => void executeGenerate(false)}
             >
-              {busy ? "처리 중…" : "대진표 다시 생성"}
+              {busy
+                ? "처리 중…"
+                : isIndividualTeamMode && teamFormationMode === "MANUAL"
+                  ? "수동 팀 편성으로 대진표 생성"
+                  : draw?.hasDraw
+                    ? "대진표 다시 생성"
+                    : "대진표 생성"}
             </button>
             <button
               type="button"
@@ -315,7 +1138,7 @@ export function AgotDraws() {
             <div className="agot-notice-box">
               {draw?.hasDraw && format === "SINGLE_ELIMINATION"
                 ? "단일 토너먼트 방식으로 생성되어 조 편성 없이 아래 본선 대진이 진행됩니다."
-                : "아직 생성된 조 편성 결과가 없습니다. 위에서 설정을 확인한 뒤 대진표 다시 생성 버튼을 눌러주세요."}
+                : "아직 생성된 조 편성 결과가 없습니다. 위에서 설정을 확인한 뒤 대진표 생성 버튼을 눌러주세요."}
             </div>
           ) : (
             <div className="agot-group-grid">
@@ -331,14 +1154,82 @@ export function AgotDraws() {
                     <p className="muted">배정된 팀이 없습니다.</p>
                   ) : (
                     <ol className="agot-group-list">
-                      {g.entries.map((entry, i) => (
-                        <li key={entry.entryId}>
-                          <span className="agot-slot-num">
-                            {String(i + 1).padStart(2, "0")}
-                          </span>
-                          <strong>{entry.displayName}</strong>
-                        </li>
-                      ))}
+                      {g.entries.map((entry, i) => {
+                        const isMultiMemberTeam =
+                          (entry.members?.length ?? 0) > 1 ||
+                          Boolean(entry.teamName);
+                        return (
+                          <li
+                            key={entry.entryId}
+                            style={{ alignItems: "flex-start" }}
+                          >
+                            <span
+                              className="agot-slot-num"
+                              style={{ marginTop: 2 }}
+                            >
+                              {String(i + 1).padStart(2, "0")}
+                            </span>
+                            <div style={{ flex: 1, minWidth: 0 }}>
+                              <div
+                                style={{
+                                  display: "flex",
+                                  alignItems: "center",
+                                  gap: 6,
+                                  flexWrap: "wrap",
+                                }}
+                              >
+                                {entry.teamName && (
+                                  <span className="agot-pill teal">
+                                    {entry.teamName}
+                                  </span>
+                                )}
+                                <strong style={{ wordBreak: "keep-all" }}>
+                                  {entry.teamName &&
+                                  entry.displayName.startsWith(entry.teamName)
+                                    ? entry.displayName
+                                        .slice(entry.teamName.length)
+                                        .trim() || entry.displayName
+                                    : entry.displayName}
+                                </strong>
+                                {entry.teamGenerationType === "AUTO" && (
+                                  <span
+                                    className="agot-pill blue"
+                                    style={{ fontSize: 10 }}
+                                  >
+                                    편성팀
+                                  </span>
+                                )}
+                              </div>
+                              {isMultiMemberTeam &&
+                                entry.members &&
+                                entry.members.length > 0 && (
+                                  <div
+                                    style={{
+                                      display: "flex",
+                                      flexWrap: "wrap",
+                                      gap: 4,
+                                      marginTop: 5,
+                                    }}
+                                  >
+                                    {entry.members.map((m) => (
+                                      <span
+                                        key={m.memberId}
+                                        className="agot-pill"
+                                        style={{
+                                          fontSize: 10.5,
+                                          fontWeight: 500,
+                                        }}
+                                      >
+                                        {m.name} ({m.division}
+                                        {m.clubName ? ` · ${m.clubName}` : ""})
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+                            </div>
+                          </li>
+                        );
+                      })}
                     </ol>
                   )}
                 </div>
@@ -356,7 +1247,9 @@ export function AgotDraws() {
             <div className="bracket" style={{ padding: "8px 4px" }}>
               {knockout.map((round) => (
                 <div className="bracket-round" key={round.round}>
-                  <h3 style={{ fontSize: 13, fontWeight: 800, color: "#0f766e" }}>
+                  <h3
+                    style={{ fontSize: 13, fontWeight: 800, color: "#0f766e" }}
+                  >
                     {round.roundLabel || `${round.round}라운드`}
                   </h3>
                   {round.matches.map((m) => {
@@ -369,10 +1262,20 @@ export function AgotDraws() {
                         <small style={{ color: "#64748b", fontWeight: 700 }}>
                           {String(raw.matchCode ?? "")}
                         </small>
-                        <span>
+                        <span
+                          style={{
+                            wordBreak: "keep-all",
+                            lineHeight: 1.35,
+                          }}
+                        >
                           <strong>{String(raw.sideAName ?? "미정")}</strong>
                         </span>
-                        <span>
+                        <span
+                          style={{
+                            wordBreak: "keep-all",
+                            lineHeight: 1.35,
+                          }}
+                        >
                           <strong>{String(raw.sideBName ?? "미정")}</strong>
                         </span>
                       </div>
@@ -384,6 +1287,52 @@ export function AgotDraws() {
           </section>
         )}
       </QueryState>
+
+      {/* 플로팅 에러 / 성공 토스트 */}
+      {(error || feedback) && (
+        <div
+          className="agot-no-print"
+          role={error ? "alert" : "status"}
+          style={{
+            position: "fixed",
+            right: 24,
+            bottom: 24,
+            zIndex: 60,
+            maxWidth: 420,
+            padding: "12px 14px",
+            borderRadius: 10,
+            boxShadow: "0 10px 25px rgba(15, 23, 42, 0.16)",
+            background: error ? "#fef2f2" : "#ecfdf5",
+            border: `1px solid ${error ? "#fecaca" : "#a7f3d0"}`,
+            color: error ? "#b91c1c" : "#065f46",
+            display: "flex",
+            alignItems: "flex-start",
+            gap: 10,
+            fontSize: 13,
+            fontWeight: 600,
+          }}
+        >
+          <span style={{ flex: 1, lineHeight: 1.4 }}>{error || feedback}</span>
+          <button
+            type="button"
+            aria-label="알림 닫기"
+            onClick={() => {
+              setError("");
+              setFeedback("");
+            }}
+            style={{
+              border: "none",
+              background: "transparent",
+              color: "inherit",
+              cursor: "pointer",
+              padding: 2,
+              lineHeight: 1,
+            }}
+          >
+            <X size={15} />
+          </button>
+        </div>
+      )}
     </div>
   );
 }
