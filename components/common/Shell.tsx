@@ -194,15 +194,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
               {session ? (
                   <>
                     <Link href="/mypage" className="agot-user-chip">
-                  <span className="agot-avatar-circle">
-                    {(session.user.name || session.user.nickname).slice(
-                        0,
-                        1,
-                    )}
-                  </span>
                       <span className="agot-user-name">
-                    {session.user.nickname || session.user.name}
-                  </span>
+                        {session.user.nickname || session.user.name}
+                      </span>
                     </Link>
 
                     <button
