@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   BookOpenCheck,
+  Building2,
   CalendarRange,
   Download,
   HelpCircle,
@@ -36,6 +37,7 @@ const navGroups = [
     breadcrumb: "대회 운영관리",
     items: [
       { href: "/players", label: "선수 명부 관리", icon: Users },
+      { href: "/clubs", label: "클럽/동호회/단체 관리", icon: Building2 },
       { href: "/entries", label: "종목별 참가 등록", icon: ListChecks },
       { href: "/draws", label: "조 편성 및 대진표", icon: Network },
       { href: "/criteria", label: "종목 및 참가 기준", icon: BookOpenCheck },
