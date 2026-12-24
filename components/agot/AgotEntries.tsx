@@ -1,9 +1,9 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Plus } from "lucide-react";
+import { Plus, X } from "lucide-react";
 import { useList } from "@/hooks/useApi";
-import { api, json } from "@/lib/api";
+import { ApiError, api, json } from "@/lib/api";
 import { useActiveTournament } from "@/store/agot";
 import {
   EVENT_CRITERIA,
@@ -35,9 +35,33 @@ export function AgotEntries() {
   const membersQuery = useList<MemberResponse>("/members?size=200&sort=name,asc");
 
   const compId = activeCompetition?.competitionId ?? "";
-  const entriesPath = compId ? `/competitions/${compId}/entries` : "";
+  const entriesPath = compId
+    ? `/competitions/${compId}/entries?teamGenerationType=MANUAL`
+    : "";
   const entriesQuery = useList<EntryResponse>(entriesPath, Boolean(compId));
   const entries = useMemo(() => entriesQuery.data ?? [], [entriesQuery.data]);
+
+  const isTeamCompetition = Boolean(activeCompetition?.isTeam);
+  const hasIndividualEntries = useMemo(
+    () =>
+      isTeamCompetition &&
+      entries.some(
+        (e) =>
+          e.entryKind === "INDIVIDUAL" ||
+          (!e.entryKind && (e.members?.length ?? 0) === 1),
+      ),
+    [isTeamCompetition, entries],
+  );
+  const hasManualTeamEntries = useMemo(
+    () =>
+      isTeamCompetition &&
+      entries.some(
+        (e) =>
+          e.entryKind === "TEAM" ||
+          (!e.entryKind && (e.members?.length ?? 0) >= 2),
+      ),
+    [isTeamCompetition, entries],
+  );
 
   const criteriaList = useMemo(() => {
     if (criteriaQuery.data && criteriaQuery.data.length > 0) {
@@ -58,6 +82,9 @@ export function AgotEntries() {
   const [isAddEventOpen, setIsAddEventOpen] = useState(false);
   const [selectedCriterionId, setSelectedCriterionId] = useState<number>(1);
   const [isAddEntryOpen, setIsAddEntryOpen] = useState(false);
+  const [teamEntryMode, setTeamEntryMode] = useState<"INDIVIDUAL" | "TEAM">(
+    "INDIVIDUAL",
+  );
   const [memberKeyword, setMemberKeyword] = useState("");
   const [selectedMemberIds, setSelectedMemberIds] = useState<number[]>([]);
   const [pairFirstId, setPairFirstId] = useState<string>("");
@@ -65,6 +92,21 @@ export function AgotEntries() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [feedback, setFeedback] = useState("");
+
+  useEffect(() => {
+    if (!isTeamCompetition) return;
+    if (hasManualTeamEntries) {
+      setTeamEntryMode("TEAM");
+    } else if (hasIndividualEntries) {
+      setTeamEntryMode("INDIVIDUAL");
+    }
+  }, [isTeamCompetition, hasIndividualEntries, hasManualTeamEntries]);
+
+  useEffect(() => {
+    if (!feedback) return;
+    const t = setTimeout(() => setFeedback(""), 4500);
+    return () => clearTimeout(t);
+  }, [feedback]);
 
   useEffect(() => {
     if (criteriaList.length > 0 && !criteriaList.some((c) => c.criteriaId === selectedCriterionId)) {
@@ -158,6 +200,7 @@ export function AgotEntries() {
     setBusy(true);
     setError("");
     setFeedback("");
+    let createdCount = 0;
     try {
       if (activeCompetition.isDoubles) {
         const id1 = Number(pairFirstId);
@@ -179,10 +222,44 @@ export function AgotEntries() {
             attended: true,
           }),
         );
+        createdCount = 1;
         setFeedback("복식 참가팀이 등록되었습니다.");
         setPairFirstId("");
         setPairSecondId("");
+      } else if (isTeamCompetition && teamEntryMode === "TEAM") {
+        if (hasIndividualEntries) {
+          setError(
+            "이미 개인 선등록 선수가 등록되어 있어 수동 팀 등록과 혼합할 수 없습니다.",
+          );
+          setBusy(false);
+          return;
+        }
+        if (selectedMemberIds.length < 2) {
+          setError("수동 팀 등록은 2명 이상의 선수를 선택해야 합니다.");
+          setBusy(false);
+          return;
+        }
+        await api(
+          `/competitions/${activeCompetition.competitionId}/entries`,
+          json("POST", {
+            memberIds: selectedMemberIds,
+            attended: true,
+            notes: "",
+          }),
+        );
+        createdCount = 1;
+        setFeedback(
+          `단체전 수동 팀(${selectedMemberIds.length}명)이 등록되었습니다.`,
+        );
+        setSelectedMemberIds([]);
       } else {
+        if (isTeamCompetition && hasManualTeamEntries) {
+          setError(
+            "이미 수동 팀이 등록되어 있어 개인 선등록과 혼합할 수 없습니다.",
+          );
+          setBusy(false);
+          return;
+        }
         if (!selectedMemberIds.length) {
           setError("추가할 회원을 1명 이상 선택해주세요.");
           setBusy(false);
@@ -194,16 +271,29 @@ export function AgotEntries() {
             json("POST", {
               memberIds: [mid],
               attended: true,
+              notes: "",
             }),
           );
+          createdCount += 1;
         }
-        setFeedback(`${selectedMemberIds.length}명의 참가자가 등록되었습니다.`);
+        setFeedback(
+          isTeamCompetition
+            ? `${selectedMemberIds.length}명의 단체전 개인 선등록이 완료되었습니다.`
+            : `${selectedMemberIds.length}명의 참가자가 등록되었습니다.`,
+        );
         setSelectedMemberIds([]);
       }
       await queryClient.invalidateQueries();
       setIsAddEntryOpen(false);
     } catch (err) {
-      setError((err as Error).message || "참가 등록에 실패했습니다.");
+      if (createdCount > 0) {
+        await queryClient.invalidateQueries();
+      }
+      const message =
+        err instanceof ApiError
+          ? err.message
+          : (err as Error).message || "참가 등록에 실패했습니다.";
+      setError(message);
     } finally {
       setBusy(false);
     }
@@ -248,7 +338,9 @@ export function AgotEntries() {
       setError("관리자(ADMIN) 로그인 후 참가자를 삭제할 수 있습니다.");
       return;
     }
-    if (!confirm(`'${entry.displayName}' 참가팀을 삭제하시겠습니까?`)) return;
+    const itemLabel = entry.entryKind === "INDIVIDUAL" ? "참가자" : "참가팀";
+    if (!confirm(`'${entry.displayName}' ${itemLabel}을(를) 삭제하시겠습니까?`))
+      return;
     setBusy(true);
     setError("");
     try {
@@ -257,7 +349,7 @@ export function AgotEntries() {
         json("DELETE"),
       );
       await queryClient.invalidateQueries();
-      setFeedback(`'${entry.displayName}' 참가팀이 삭제되었습니다.`);
+      setFeedback(`'${entry.displayName}' ${itemLabel}이(가) 삭제되었습니다.`);
     } catch (err) {
       setError((err as Error).message || "참가 삭제에 실패했습니다.");
     } finally {
@@ -337,13 +429,34 @@ export function AgotEntries() {
                 {activeCompetition.description ||
                   activeCriterion?.description ||
                   "선택된 운영 종목의 참가 선수를 관리합니다."}
+                {isTeamCompetition && (
+                  <div style={{ marginTop: 4, fontWeight: 600 }}>
+                    {hasIndividualEntries
+                      ? "단체전 개인 선등록 모드: 출석 체크 후 [조 편성 및 대진표] 화면에서 4~5명 자동 편성 또는 수동 팀 편성이 가능합니다."
+                      : hasManualTeamEntries
+                        ? "단체전 수동 팀 모드: 2명 이상 묶어 등록한 수동 팀으로 대진표가 생성됩니다. (개인 선등록과 혼합 불가)"
+                        : "단체전은 1명 단위 개인 선등록(권장) 또는 2명 이상 수동 팀 등록 중 한 가지 방식으로 운영할 수 있습니다."}
+                  </div>
+                )}
               </div>
               <div className="agot-pill-row">
                 <span className="agot-pill">
                   {activeCompetition.categoryLabel}
                 </span>
-                <span className="agot-pill teal">{entries.length}팀 등록</span>
-                <span className="agot-pill blue">{attendedCount}팀 출석</span>
+                {isTeamCompetition && hasIndividualEntries && (
+                  <span className="agot-pill blue">개인 선등록 모드</span>
+                )}
+                {isTeamCompetition && hasManualTeamEntries && (
+                  <span className="agot-pill amber">수동 팀 모드</span>
+                )}
+                <span className="agot-pill teal">
+                  {entries.length}
+                  {isTeamCompetition && hasIndividualEntries ? "명" : "팀"} 등록
+                </span>
+                <span className="agot-pill blue">
+                  {attendedCount}
+                  {isTeamCompetition && hasIndividualEntries ? "명" : "팀"} 출석
+                </span>
               </div>
             </>
           )}
@@ -351,7 +464,11 @@ export function AgotEntries() {
 
         <section className="agot-card">
           <div className="agot-card-header">
-            <h2>참가 선수 / 팀 {entries.length}팀</h2>
+            <h2>
+              {isTeamCompetition && hasIndividualEntries
+                ? `개인 선등록 선수 ${entries.length}명`
+                : `참가 선수 / 팀 ${entries.length}팀`}
+            </h2>
             <div className="agot-row-actions">
               <button
                 type="button"
@@ -362,10 +479,19 @@ export function AgotEntries() {
                   setSelectedMemberIds([]);
                   setPairFirstId("");
                   setPairSecondId("");
+                  if (isTeamCompetition) {
+                    setTeamEntryMode(
+                      hasManualTeamEntries ? "TEAM" : "INDIVIDUAL",
+                    );
+                  }
                   setIsAddEntryOpen(true);
                 }}
               >
-                + 참가자 추가
+                {isTeamCompetition && hasManualTeamEntries
+                  ? "+ 수동 팀 추가"
+                  : isTeamCompetition
+                    ? "+ 참가자 / 팀 추가"
+                    : "+ 참가자 추가"}
               </button>
               <button
                 type="button"
@@ -411,7 +537,25 @@ export function AgotEntries() {
                       <tr key={entry.entryId}>
                         <td>{entry.entryNo || index + 1}</td>
                         <td>
-                          <strong>{entry.displayName}</strong>
+                          <div
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              gap: 6,
+                              flexWrap: "wrap",
+                            }}
+                          >
+                            <strong>{entry.displayName}</strong>
+                            {isTeamCompetition &&
+                              entry.entryKind === "INDIVIDUAL" && (
+                                <span className="agot-pill blue">
+                                  개인 선등록
+                                </span>
+                              )}
+                            {isTeamCompetition && entry.entryKind === "TEAM" && (
+                              <span className="agot-pill amber">수동 팀</span>
+                            )}
+                          </div>
                         </td>
                         <td>{entry.divisionLabel || "-"}</td>
                         <td>{entry.clubLabel || "-"}</td>
@@ -540,8 +684,14 @@ export function AgotEntries() {
         >
           <div className="agot-modal-header">
             <h2 id="agot-add-player-title">
-              {activeCompetition.isDoubles ? "복식 참가팀 추가" : "참가자 추가"} —{" "}
-              {activeCompetition.name}
+              {activeCompetition.isDoubles
+                ? "복식 참가팀 추가"
+                : isTeamCompetition
+                  ? teamEntryMode === "TEAM"
+                    ? "단체전 수동 팀 추가"
+                    : "단체전 개인 선등록"
+                  : "참가자 추가"}{" "}
+              — {activeCompetition.name}
             </h2>
             <button
               type="button"
@@ -554,6 +704,69 @@ export function AgotEntries() {
           </div>
 
           <form onSubmit={handleAddEntries}>
+            {isTeamCompetition && (
+              <div style={{ marginBottom: 14 }}>
+                <div
+                  style={{
+                    display: "flex",
+                    gap: 8,
+                    flexWrap: "wrap",
+                    marginBottom: 8,
+                  }}
+                >
+                  <button
+                    type="button"
+                    className={`agot-btn sm ${
+                      teamEntryMode === "INDIVIDUAL" ? "primary" : ""
+                    }`}
+                    disabled={hasManualTeamEntries}
+                    onClick={() => {
+                      setError("");
+                      setSelectedMemberIds([]);
+                      setTeamEntryMode("INDIVIDUAL");
+                    }}
+                  >
+                    개인 선등록 (1명 단위)
+                  </button>
+                  <button
+                    type="button"
+                    className={`agot-btn sm ${
+                      teamEntryMode === "TEAM" ? "primary" : ""
+                    }`}
+                    disabled={hasIndividualEntries}
+                    onClick={() => {
+                      setError("");
+                      setSelectedMemberIds([]);
+                      setTeamEntryMode("TEAM");
+                    }}
+                  >
+                    수동 팀 등록 (2명 이상 묶기)
+                  </button>
+                </div>
+                {hasIndividualEntries ? (
+                  <div className="agot-api-notice" style={{ marginBottom: 0 }}>
+                    이미 개인 선등록 선수가 등록되어 있어 수동 팀 등록과 혼합할
+                    수 없습니다. (수동 팀 등록을 원하면 기존 개인 등록을 모두
+                    삭제해주세요.)
+                  </div>
+                ) : hasManualTeamEntries ? (
+                  <div className="agot-api-notice" style={{ marginBottom: 0 }}>
+                    이미 수동 팀이 등록되어 있어 개인 선등록과 혼합할 수
+                    없습니다. (개인 선등록을 원하면 기존 수동 팀을 모두
+                    삭제해주세요.)
+                  </div>
+                ) : (
+                  <div
+                    className="agot-notice-box"
+                    style={{ marginTop: 0, marginBottom: 0 }}
+                  >
+                    {teamEntryMode === "INDIVIDUAL"
+                      ? "선택한 선수들이 각각 1명 단위로 선등록됩니다. 출석 체크 후 [조 편성 및 대진표] 화면에서 자동 또는 수동으로 팀을 편성할 수 있습니다."
+                      : "선택한 2명 이상의 선수를 하나의 단체전 팀으로 묶어 등록합니다."}
+                  </div>
+                )}
+              </div>
+            )}
             {activeCompetition.isDoubles ? (
               <div className="agot-select-grid" style={{ marginBottom: 14 }}>
                 <div className="field">
@@ -695,11 +908,60 @@ export function AgotEntries() {
                   ? "등록 중…"
                   : activeCompetition.isDoubles
                     ? "복식팀 추가"
-                    : `선택 참가자 추가 (${selectedMemberIds.length}명)`}
+                    : isTeamCompetition && teamEntryMode === "TEAM"
+                      ? `수동 팀으로 등록 (${selectedMemberIds.length}명)`
+                      : isTeamCompetition
+                        ? `개인 선등록 (${selectedMemberIds.length}명)`
+                        : `선택 참가자 추가 (${selectedMemberIds.length}명)`}
               </button>
             </div>
           </form>
         </Modal>
+      )}
+      {/* 플로팅 에러 / 성공 토스트 */}
+      {((error && !isAddEventOpen && !isAddEntryOpen) || feedback) && (
+        <div
+          className="agot-no-print"
+          role={error ? "alert" : "status"}
+          style={{
+            position: "fixed",
+            right: 24,
+            bottom: 24,
+            zIndex: 60,
+            maxWidth: 420,
+            padding: "12px 14px",
+            borderRadius: 10,
+            boxShadow: "0 10px 25px rgba(15, 23, 42, 0.16)",
+            background: error ? "#fef2f2" : "#ecfdf5",
+            border: `1px solid ${error ? "#fecaca" : "#a7f3d0"}`,
+            color: error ? "#b91c1c" : "#065f46",
+            display: "flex",
+            alignItems: "flex-start",
+            gap: 10,
+            fontSize: 13,
+            fontWeight: 600,
+          }}
+        >
+          <span style={{ flex: 1, lineHeight: 1.4 }}>{error || feedback}</span>
+          <button
+            type="button"
+            aria-label="알림 닫기"
+            onClick={() => {
+              setError("");
+              setFeedback("");
+            }}
+            style={{
+              border: "none",
+              background: "transparent",
+              color: "inherit",
+              cursor: "pointer",
+              padding: 2,
+              lineHeight: 1,
+            }}
+          >
+            <X size={15} />
+          </button>
+        </div>
       )}
     </div>
   );
