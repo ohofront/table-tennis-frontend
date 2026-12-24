@@ -5,7 +5,12 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2, Users, X } from "lucide-react";
 import { useApi, useList } from "@/hooks/useApi";
 import { ApiError, api, json } from "@/lib/api";
-import { useActiveTournament } from "@/store/agot";
+import {
+  DEFAULT_MANUAL_TEAM_DRAFT,
+  useActiveTournament,
+  useAgotStore,
+  type TeamFormationMode,
+} from "@/store/agot";
 import type {
   DrawFormatCode,
   DrawGenerateRequest,
@@ -69,12 +74,54 @@ export function AgotDraws() {
   const [error, setError] = useState("");
   const [feedback, setFeedback] = useState("");
 
-  // 단체전 개인 선등록 모드: 자동 / 수동 팀 편성 상태
-  const [teamFormationMode, setTeamFormationMode] = useState<"AUTO" | "MANUAL">(
-    "AUTO",
+  // 단체전 개인 선등록 모드: 자동 / 수동 팀 편성 상태 (종목별 전역 스토어 + localStorage 유지)
+  const manualTeamDraft = useAgotStore((s) =>
+    compId ? s.manualTeamDraftByCompetition[compId] : undefined,
   );
-  const [manualTeams, setManualTeams] = useState<number[][]>([[], []]);
-  const [activeTeamIndex, setActiveTeamIndex] = useState(0);
+  const manualTeamDraftsHydrated = useAgotStore(
+    (s) => s.manualTeamDraftsHydrated,
+  );
+  const hydrateManualTeamDrafts = useAgotStore(
+    (s) => s.hydrateManualTeamDrafts,
+  );
+  const setStoreManualTeamMode = useAgotStore((s) => s.setManualTeamMode);
+  const setStoreManualTeams = useAgotStore((s) => s.setManualTeams);
+  const setStoreManualActiveTeamIndex = useAgotStore(
+    (s) => s.setManualActiveTeamIndex,
+  );
+  const resetStoreManualTeamAssignment = useAgotStore(
+    (s) => s.resetManualTeamAssignment,
+  );
+
+  useEffect(() => {
+    hydrateManualTeamDrafts();
+  }, [hydrateManualTeamDrafts]);
+
+  const teamFormationMode: TeamFormationMode =
+    manualTeamDraft?.mode ?? DEFAULT_MANUAL_TEAM_DRAFT.mode;
+  const manualTeams: number[][] =
+    manualTeamDraft?.teams ?? DEFAULT_MANUAL_TEAM_DRAFT.teams;
+  const activeTeamIndex: number =
+    manualTeamDraft?.activeTeamIndex ??
+    DEFAULT_MANUAL_TEAM_DRAFT.activeTeamIndex;
+
+  function setTeamFormationMode(mode: TeamFormationMode) {
+    if (!compId) return;
+    setStoreManualTeamMode(compId, mode);
+  }
+
+  function setManualTeams(
+    updater: number[][] | ((prev: number[][]) => number[][]),
+  ) {
+    if (!compId) return;
+    setStoreManualTeams(compId, updater);
+  }
+
+  function setActiveTeamIndex(updater: number | ((prev: number) => number)) {
+    if (!compId) return;
+    setStoreManualActiveTeamIndex(compId, updater);
+  }
+
   const [checkedUnassignedIds, setCheckedUnassignedIds] = useState<number[]>(
     [],
   );
@@ -96,23 +143,33 @@ export function AgotDraws() {
     if (s.tableCount) setTableCount(s.tableCount);
   }, [compId, draw?.settings]);
 
-  // 종목 변경 시 수동 팀 편성 상태 초기화
+  // 종목 변경 시 일시적 UI 상태만 초기화 (수동 팀 편성 초안은 유지)
   useEffect(() => {
-    setManualTeams([[], []]);
-    setActiveTeamIndex(0);
     setCheckedUnassignedIds([]);
     setPlayerKeyword("");
     setError("");
     setFeedback("");
-    setTeamFormationMode("AUTO");
   }, [compId]);
 
   // 4~5명 자동 편성이 불가한 인원일 때 수동 팀 편성 모드로 안내/전환
   useEffect(() => {
-    if (isIndividualTeamMode && draw?.autoTeamFormationPossible === false) {
-      setTeamFormationMode("MANUAL");
+    if (
+      compId &&
+      manualTeamDraftsHydrated &&
+      isIndividualTeamMode &&
+      draw?.autoTeamFormationPossible === false &&
+      teamFormationMode !== "MANUAL"
+    ) {
+      setStoreManualTeamMode(compId, "MANUAL");
     }
-  }, [compId, isIndividualTeamMode, draw?.autoTeamFormationPossible]);
+  }, [
+    compId,
+    manualTeamDraftsHydrated,
+    isIndividualTeamMode,
+    draw?.autoTeamFormationPossible,
+    teamFormationMode,
+    setStoreManualTeamMode,
+  ]);
 
   useEffect(() => {
     if (!feedback) return;
@@ -144,8 +201,16 @@ export function AgotDraws() {
 
   // 출석 목록이 변경되면 미출석된 선수는 수동 팀 배정에서 자동 제거
   useEffect(() => {
-    if (!individualEntriesQuery.data) return;
-    setManualTeams((prev) => {
+    if (
+      !compId ||
+      !manualTeamDraftsHydrated ||
+      !isIndividualTeamMode ||
+      !individualEntriesPath ||
+      !individualEntriesQuery.data
+    ) {
+      return;
+    }
+    setStoreManualTeams(compId, (prev) => {
       let changed = false;
       const next = prev.map((team) => {
         const filtered = team.filter((id) => playerById.has(id));
@@ -154,8 +219,19 @@ export function AgotDraws() {
       });
       return changed ? next : prev;
     });
-    setCheckedUnassignedIds((prev) => prev.filter((id) => playerById.has(id)));
-  }, [individualEntriesQuery.data, playerById]);
+    setCheckedUnassignedIds((prev) => {
+      const next = prev.filter((id) => playerById.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [
+    compId,
+    manualTeamDraftsHydrated,
+    isIndividualTeamMode,
+    individualEntriesPath,
+    individualEntriesQuery.data,
+    playerById,
+    setStoreManualTeams,
+  ]);
 
   const assignedMemberIds = useMemo(() => {
     const set = new Set<number>();
@@ -193,20 +269,19 @@ export function AgotDraws() {
     manualTeams.length >= 2 && underfilledTeamNumbers.length === 0;
 
   function handleAddManualTeam() {
-    setManualTeams((prev) => {
-      const next = [...prev, []];
-      setActiveTeamIndex(next.length - 1);
-      return next;
-    });
+    const nextIdx = manualTeams.length;
+    setManualTeams((prev) => [...prev, []]);
+    setActiveTeamIndex(nextIdx);
   }
 
   function handleRemoveManualTeam(teamIdx: number) {
     if (manualTeams.length <= 2) return;
+    const nextActive =
+      activeTeamIndex >= teamIdx && activeTeamIndex > 0
+        ? activeTeamIndex - 1
+        : Math.min(activeTeamIndex, manualTeams.length - 2);
     setManualTeams((prev) => prev.filter((_, i) => i !== teamIdx));
-    setActiveTeamIndex((prev) => {
-      if (prev >= teamIdx && prev > 0) return prev - 1;
-      return prev;
-    });
+    setActiveTeamIndex(nextActive);
   }
 
   function handleClearManualTeam(teamIdx: number) {
@@ -693,8 +768,7 @@ export function AgotDraws() {
                     type="button"
                     className="agot-btn sm"
                     onClick={() => {
-                      setManualTeams([[], []]);
-                      setActiveTeamIndex(0);
+                      if (compId) resetStoreManualTeamAssignment(compId);
                       setCheckedUnassignedIds([]);
                     }}
                   >

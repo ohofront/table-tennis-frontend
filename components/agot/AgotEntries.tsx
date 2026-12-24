@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Plus, X } from "lucide-react";
 import { useList } from "@/hooks/useApi";
 import { ApiError, api, json } from "@/lib/api";
-import { useActiveTournament } from "@/store/agot";
+import { useActiveTournament, useAgotStore } from "@/store/agot";
 import {
   EVENT_CRITERIA,
   findCriterionByName,
@@ -180,6 +180,9 @@ export function AgotEntries() {
         `/competitions/${activeCompetition.competitionId}`,
         json("DELETE"),
       );
+      useAgotStore
+        .getState()
+        .clearManualTeamDraft(activeCompetition.competitionId);
       await queryClient.invalidateQueries();
       setFeedback(`'${activeCompetition.name}' 종목이 삭제되었습니다.`);
     } catch (err) {
@@ -307,7 +310,17 @@ export function AgotEntries() {
         `/competitions/${activeCompetition.competitionId}/entries/${entry.entryId}`,
         json("PATCH", { attended: !entry.attended }),
       );
-      await queryClient.invalidateQueries({ queryKey: [entriesPath] });
+      const entriesPrefix = `/competitions/${activeCompetition.competitionId}/entries`;
+      await queryClient.invalidateQueries({
+        predicate: (query) => {
+          const firstKey = query.queryKey[0];
+          return (
+            typeof firstKey === "string" &&
+            (firstKey === entriesPrefix ||
+              firstKey.startsWith(`${entriesPrefix}?`))
+          );
+        },
+      });
       await queryClient.invalidateQueries({
         queryKey: [`/competitions/${activeCompetition.competitionId}/draw`],
       });
