@@ -26,7 +26,6 @@ import { useAuth } from "@/store/auth";
 const navGroups = [
   {
     group: "운영 현황",
-    breadcrumb: "대회 운영관리",
     items: [
       { href: "/", label: "대시보드", icon: LayoutDashboard },
       { href: "/tournaments", label: "대회 관리", icon: CalendarRange },
@@ -34,7 +33,6 @@ const navGroups = [
   },
   {
     group: "대회 준비",
-    breadcrumb: "대회 운영관리",
     items: [
       { href: "/players", label: "선수 명부 관리", icon: Users },
       { href: "/clubs", label: "클럽/동호회/단체 관리", icon: Building2 },
@@ -45,7 +43,6 @@ const navGroups = [
   },
   {
     group: "경기 진행",
-    breadcrumb: "대회 운영관리",
     items: [
       { href: "/match-records", label: "경기 진행 및 기록", icon: PlayCircle },
       { href: "/standings", label: "순위 및 입상자 관리", icon: Trophy },
@@ -53,7 +50,6 @@ const navGroups = [
   },
   {
     group: "시스템",
-    breadcrumb: "시스템",
     items: [
       {
         href: "/users",
@@ -72,7 +68,7 @@ function resolveBreadcrumb(path: string): { group: string; label: string } {
     for (const item of navGroup.items) {
       if (item.href === "/" ? path === "/" : path.startsWith(item.href)) {
         return {
-          group: navGroup.breadcrumb,
+          group: navGroup.group,
           label: item.label,
         };
       }
