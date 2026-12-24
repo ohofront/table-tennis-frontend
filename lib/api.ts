@@ -7,6 +7,18 @@ import {
   setStoredRefreshToken,
 } from "./token";
 
+export interface ApiMeta {
+  page: number;
+  size: number;
+  total: number;
+}
+
+export interface ApiEnvelope<T> {
+  success: boolean;
+  data: T;
+  meta?: ApiMeta;
+}
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -154,19 +166,23 @@ export function refreshSession() {
   }
   return refreshing;
 }
-export async function api<T>(
+async function fetchWithAuth(
   path: string,
   options: RequestInit = {},
   retry = true,
-): Promise<T> {
+): Promise<Response> {
   const token = useAuth.getState().session?.accessToken;
+  const isFormData =
+    typeof FormData !== "undefined" && options.body instanceof FormData;
   let response: Response;
   try {
     response = await fetch(`${origin}/api/v1${path}`, {
       ...options,
       credentials: "include",
       headers: {
-        ...(options.body ? { "Content-Type": "application/json" } : {}),
+        ...(options.body && !isFormData
+          ? { "Content-Type": "application/json" }
+          : {}),
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...options.headers,
       },
@@ -178,9 +194,55 @@ export async function api<T>(
     );
   }
   if (response.status === 401 && retry && !path.startsWith("/auth/")) {
-    if (await refreshSession()) return api<T>(path, options, false);
+    if (await refreshSession()) return fetchWithAuth(path, options, false);
   }
+  return response;
+}
+export async function api<T>(
+  path: string,
+  options: RequestInit = {},
+  retry = true,
+): Promise<T> {
+  const response = await fetchWithAuth(path, options, retry);
   return decode<T>(response);
+}
+export async function apiEnvelope<T>(
+  path: string,
+  options: RequestInit = {},
+  retry = true,
+): Promise<ApiEnvelope<T>> {
+  const response = await fetchWithAuth(path, options, retry);
+  const body = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new ApiError(
+      response.status,
+      body?.message ?? body?.error?.message ?? "요청을 처리하지 못했습니다.",
+      body?.fieldErrors ?? body?.error?.fieldErrors ?? {},
+    );
+  }
+  if (body && Object.prototype.hasOwnProperty.call(body, "data")) {
+    return body as ApiEnvelope<T>;
+  }
+  return {
+    success: true,
+    data: body as T,
+  };
+}
+export async function apiBlob(
+  path: string,
+  options: RequestInit = {},
+  retry = true,
+): Promise<Blob> {
+  const response = await fetchWithAuth(path, options, retry);
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new ApiError(
+      response.status,
+      body?.message ?? body?.error?.message ?? "파일을 다운로드하지 못했습니다.",
+      body?.fieldErrors ?? body?.error?.fieldErrors ?? {},
+    );
+  }
+  return response.blob();
 }
 export async function list<T>(
   path: string,
