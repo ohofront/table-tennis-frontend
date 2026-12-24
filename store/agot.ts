@@ -9,6 +9,7 @@ import {
   type NormalizedAgotCompetition,
   type NormalizedAgotTournament,
 } from "@/lib/agotData";
+import { sanitizeAutoTeamSize } from "@/lib/autoTeamFormation";
 
 export type TeamFormationMode = "AUTO" | "MANUAL";
 
@@ -25,6 +26,7 @@ export const DEFAULT_MANUAL_TEAM_DRAFT: ManualTeamDraft = {
 };
 
 export const MANUAL_TEAM_DRAFTS_STORAGE_KEY = "agot_manual_team_drafts_v1";
+export const AUTO_TEAM_SIZE_STORAGE_KEY = "agot_auto_team_sizes_v1";
 
 export function sanitizeManualTeamDraft(raw: unknown): ManualTeamDraft {
   if (!raw || typeof raw !== "object") {
@@ -101,14 +103,50 @@ function persistManualTeamDrafts(drafts: Record<string, ManualTeamDraft>) {
   }
 }
 
+function loadAutoTeamSizes(): Record<string, number> {
+  if (typeof window === "undefined") {
+    return {};
+  }
+  try {
+    const raw = window.localStorage.getItem(AUTO_TEAM_SIZE_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {};
+    }
+    const result: Record<string, number> = {};
+    for (const [compId, size] of Object.entries(parsed)) {
+      if (!compId) continue;
+      result[compId] = sanitizeAutoTeamSize(size);
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+function persistAutoTeamSizes(sizes: Record<string, number>) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(
+      AUTO_TEAM_SIZE_STORAGE_KEY,
+      JSON.stringify(sizes),
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
+
 interface AgotSelectionState {
   selectedTournamentKey: string;
   selectedCompetitionByTournament: Record<string, string>;
   manualTeamDraftByCompetition: Record<string, ManualTeamDraft>;
+  autoTeamSizeByCompetition: Record<string, number>;
   manualTeamDraftsHydrated: boolean;
   setSelectedTournamentKey: (key: string) => void;
   setSelectedCompetitionId: (tournamentKey: string, competitionId: string) => void;
   hydrateManualTeamDrafts: () => void;
+  setAutoTeamSize: (competitionId: string, size: number) => void;
   setManualTeamMode: (competitionId: string, mode: TeamFormationMode) => void;
   setManualTeams: (
     competitionId: string,
@@ -172,6 +210,7 @@ export const useAgotStore = create<AgotSelectionState>((set, get) => ({
   selectedTournamentKey: "",
   selectedCompetitionByTournament: {},
   manualTeamDraftByCompetition: {},
+  autoTeamSizeByCompetition: {},
   manualTeamDraftsHydrated: false,
   setSelectedTournamentKey: (key) => {
     set({ selectedTournamentKey: key });
@@ -192,10 +231,28 @@ export const useAgotStore = create<AgotSelectionState>((set, get) => ({
       ...stored,
       ...get().manualTeamDraftByCompetition,
     };
+    const storedSizes = loadAutoTeamSizes();
+    const mergedSizes = {
+      ...storedSizes,
+      ...get().autoTeamSizeByCompetition,
+    };
     set({
       manualTeamDraftByCompetition: merged,
+      autoTeamSizeByCompetition: mergedSizes,
       manualTeamDraftsHydrated: true,
     });
+  },
+  setAutoTeamSize: (competitionId, size) => {
+    if (!competitionId) return;
+    const sanitized = sanitizeAutoTeamSize(size);
+    const current = get().autoTeamSizeByCompetition;
+    if (current[competitionId] === sanitized) return;
+    const next = {
+      ...current,
+      [competitionId]: sanitized,
+    };
+    set({ autoTeamSizeByCompetition: next });
+    persistAutoTeamSizes(next);
   },
   setManualTeamMode: (competitionId, mode) => {
     if (!competitionId) return;
@@ -277,11 +334,22 @@ export const useAgotStore = create<AgotSelectionState>((set, get) => ({
   clearManualTeamDraft: (competitionId) => {
     if (!competitionId) return;
     const current = get().manualTeamDraftByCompetition;
-    if (!(competitionId in current)) return;
-    const next = { ...current };
-    delete next[competitionId];
-    set({ manualTeamDraftByCompetition: next });
-    persistManualTeamDrafts(next);
+    const currentSizes = get().autoTeamSizeByCompetition;
+    const hasDraft = competitionId in current;
+    const hasSize = competitionId in currentSizes;
+    if (!hasDraft && !hasSize) return;
+    if (hasDraft) {
+      const next = { ...current };
+      delete next[competitionId];
+      set({ manualTeamDraftByCompetition: next });
+      persistManualTeamDrafts(next);
+    }
+    if (hasSize) {
+      const nextSizes = { ...currentSizes };
+      delete nextSizes[competitionId];
+      set({ autoTeamSizeByCompetition: nextSizes });
+      persistAutoTeamSizes(nextSizes);
+    }
   },
 }));
 
@@ -323,7 +391,7 @@ export function useActiveTournament(loadCompetitions = true) {
   }, [activeTournament, selectedTournamentKey, setSelectedTournamentKey]);
 
   const competitionsPath = activeTournament
-    ? `/tournaments/${activeTournament.year}/${activeTournament.tournamentId}/competitions`
+    ? `/tournaments/${activeTournament.year}/${activeTournament.tournamentId}/competitions?size=100`
     : "";
   const competitionsQuery = useList<Competition>(
     competitionsPath,
@@ -351,6 +419,8 @@ export function useActiveTournament(loadCompetitions = true) {
     if (
       activeTournament &&
       activeCompetition &&
+      competitionsQuery.isSuccess &&
+      !competitionsQuery.isFetching &&
       storedCompId !== activeCompetition.competitionId
     ) {
       setSelectedCompetitionId(
@@ -361,6 +431,8 @@ export function useActiveTournament(loadCompetitions = true) {
   }, [
     activeTournament,
     activeCompetition,
+    competitionsQuery.isSuccess,
+    competitionsQuery.isFetching,
     storedCompId,
     setSelectedCompetitionId,
   ]);

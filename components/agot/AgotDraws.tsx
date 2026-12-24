@@ -17,6 +17,13 @@ import type {
   DrawResponse,
   EntryResponse,
 } from "@/lib/agotData";
+import {
+  AUTO_TEAM_SIZE_OPTIONS,
+  DEFAULT_AUTO_TEAM_SIZE,
+  buildAutoTeams,
+  calculateAutoTeamSizes,
+  formatTeamSizesSummary,
+} from "@/lib/autoTeamFormation";
 import { TournamentCompetitionBar } from "@/components/agot/TournamentCompetitionBar";
 import { QueryState } from "@/components/common/QueryState";
 import { useAuth } from "@/store/auth";
@@ -52,9 +59,6 @@ export function AgotDraws() {
 
   const isIndividualTeamMode = Boolean(draw?.individualTeamMode);
   const attendedIndividualCount = draw?.attendedIndividualCount ?? 0;
-  const expectedAutoTeamCount = draw?.expectedAutoTeamCount ?? null;
-  const autoTeamFormationPossible = Boolean(draw?.autoTeamFormationPossible);
-  const expectedAutoTeamSizes = draw?.expectedAutoTeamSizes ?? [];
 
   const individualEntriesPath =
     compId && isIndividualTeamMode
@@ -75,6 +79,12 @@ export function AgotDraws() {
   const [feedback, setFeedback] = useState("");
 
   // 단체전 개인 선등록 모드: 자동 / 수동 팀 편성 상태 (종목별 전역 스토어 + localStorage 유지)
+  const autoTeamSize = useAgotStore((s) =>
+    compId
+      ? (s.autoTeamSizeByCompetition[compId] ?? DEFAULT_AUTO_TEAM_SIZE)
+      : DEFAULT_AUTO_TEAM_SIZE,
+  );
+  const setStoreAutoTeamSize = useAgotStore((s) => s.setAutoTeamSize);
   const manualTeamDraft = useAgotStore((s) =>
     compId ? s.manualTeamDraftByCompetition[compId] : undefined,
   );
@@ -151,26 +161,6 @@ export function AgotDraws() {
     setFeedback("");
   }, [compId]);
 
-  // 4~5명 자동 편성이 불가한 인원일 때 수동 팀 편성 모드로 안내/전환
-  useEffect(() => {
-    if (
-      compId &&
-      manualTeamDraftsHydrated &&
-      isIndividualTeamMode &&
-      draw?.autoTeamFormationPossible === false &&
-      teamFormationMode !== "MANUAL"
-    ) {
-      setStoreManualTeamMode(compId, "MANUAL");
-    }
-  }, [
-    compId,
-    manualTeamDraftsHydrated,
-    isIndividualTeamMode,
-    draw?.autoTeamFormationPossible,
-    teamFormationMode,
-    setStoreManualTeamMode,
-  ]);
-
   useEffect(() => {
     if (!feedback) return;
     const timer = setTimeout(() => setFeedback(""), 5000);
@@ -190,6 +180,16 @@ export function AgotDraws() {
         clubName: entry.members[0].clubName,
       }));
   }, [individualEntriesQuery.data]);
+
+  const effectiveAttendedCount = individualEntriesQuery.data
+    ? attendedPlayers.length
+    : attendedIndividualCount;
+
+  const plannedAutoTeamSizes = useMemo(
+    () => calculateAutoTeamSizes(effectiveAttendedCount, autoTeamSize),
+    [effectiveAttendedCount, autoTeamSize],
+  );
+  const canFormAutoTeams = plannedAutoTeamSizes.length >= 2;
 
   const playerById = useMemo(() => {
     const map = new Map<number, AttendedPlayerItem>();
@@ -345,6 +345,10 @@ export function AgotDraws() {
 
     const useManualTeams =
       isIndividualTeamMode && teamFormationMode === "MANUAL";
+    const useAutoTeams =
+      isIndividualTeamMode && teamFormationMode === "AUTO";
+
+    let teamsPayload: number[][] | undefined;
 
     if (useManualTeams) {
       if (manualTeams.length < 2) {
@@ -369,6 +373,18 @@ export function AgotDraws() {
           seen.add(id);
         }
       }
+      teamsPayload = manualTeams;
+    } else if (useAutoTeams) {
+      if (individualEntriesQuery.isPending) {
+        setError("출석 선수 목록을 불러오는 중입니다. 잠시 후 다시 시도해주세요.");
+        return;
+      }
+      const autoTeams = buildAutoTeams(attendedPlayers, autoTeamSize);
+      if (autoTeams.length < 2) {
+        setError("자동 팀 편성은 출석 확인 선수가 최소 4명 이상 필요합니다.");
+        return;
+      }
+      teamsPayload = autoTeams;
     }
 
     const payload: DrawGenerateRequest = {
@@ -380,7 +396,7 @@ export function AgotDraws() {
       spreadSameClub: true,
       regenerate: true,
       force,
-      ...(useManualTeams ? { manualTeams } : {}),
+      ...(teamsPayload ? { manualTeams: teamsPayload } : {}),
     };
 
     setBusy(true);
@@ -395,7 +411,9 @@ export function AgotDraws() {
       setFeedback(
         useManualTeams
           ? `수동 편성 ${manualTeams.length}팀으로 조 편성 및 대진표가 생성되었습니다.`
-          : "조 편성 및 대진표가 생성되었습니다.",
+          : useAutoTeams && teamsPayload
+            ? `자동 팀 편성(${autoTeamSize}명 기준 · ${teamsPayload.length}팀)으로 조 편성 및 대진표가 생성되었습니다.`
+            : "조 편성 및 대진표가 생성되었습니다.",
       );
     } catch (err) {
       if (
@@ -550,7 +568,7 @@ export function AgotDraws() {
                     setTeamFormationMode("AUTO");
                   }}
                 >
-                  자동 팀 편성 (4~5명)
+                  자동 팀 편성
                 </button>
                 <button
                   type="button"
@@ -560,7 +578,7 @@ export function AgotDraws() {
                     teamFormationMode === "MANUAL" ? "primary" : ""
                   }`}
                   style={
-                    !autoTeamFormationPossible && teamFormationMode !== "MANUAL"
+                    !canFormAutoTeams && teamFormationMode !== "MANUAL"
                       ? { borderColor: "#f59e0b", color: "#b45309" }
                       : undefined
                   }
@@ -580,18 +598,20 @@ export function AgotDraws() {
             style={{ marginTop: 0, marginBottom: 16 }}
           >
             {isIndividualTeamMode
-              ? "출석 확인된 개인 참가자를 기준으로 부수/클럽을 고려해 4~5명씩 팀이 자동 편성된 후 대진표가 생성됩니다."
+              ? teamFormationMode === "AUTO"
+                ? `출석 확인된 개인 참가자를 기준으로 부수/클럽을 고려해 선택한 인원 구성(${autoTeamSize}명 기준)으로 팀이 자동 편성된 후 대진표가 생성됩니다.`
+                : "출석 확인된 개인 참가자를 수동으로 팀에 배정한 뒤 대진표를 생성합니다."
               : "출석 확인된 참가팀만 포함됩니다. 생성한 후 참가자 변경은 대진 초기화가 필요합니다."}
           </div>
 
           {isIndividualTeamMode &&
-            !autoTeamFormationPossible &&
+            !canFormAutoTeams &&
             teamFormationMode === "AUTO" && (
               <div className="agot-api-notice" style={{ marginBottom: 16 }}>
                 <span>
-                  현재 출석 확인 선수({attendedIndividualCount}명)는 4~5명 단위
-                  자동 분배가 불가능합니다. 아래{" "}
-                  <strong>수동 팀 편성</strong> 모드로 팀을 직접 구성해주세요.
+                  현재 출석 확인 선수({effectiveAttendedCount}명)로는 자동 팀
+                  편성이 불가능합니다. 최소 4명 이상의 출석 확인 선수가
+                  필요합니다.
                 </span>
                 <button
                   type="button"
@@ -672,6 +692,26 @@ export function AgotDraws() {
               />
             </div>
 
+            {isIndividualTeamMode && teamFormationMode === "AUTO" && (
+              <div className="field">
+                <label htmlFor="draw-auto-team-size">조별 인원 구성</label>
+                <select
+                  id="draw-auto-team-size"
+                  value={autoTeamSize}
+                  onChange={(e) => {
+                    if (!compId) return;
+                    setStoreAutoTeamSize(compId, Number(e.target.value));
+                  }}
+                >
+                  {AUTO_TEAM_SIZE_OPTIONS.map((size) => (
+                    <option key={size} value={size}>
+                      {size}명
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             <div className="field">
               <span>
                 {isIndividualTeamMode ? "출석 확인 선수" : "출석 확인 팀"}
@@ -694,16 +734,32 @@ export function AgotDraws() {
                       lineHeight: 1.2,
                     }}
                   >
-                    {attendedIndividualCount}명
+                    {effectiveAttendedCount}명
                   </div>
-                  {autoTeamFormationPossible ? (
-                    <span className="agot-pill teal" style={{ width: "fit-content" }}>
-                      자동 편성 예정: {expectedAutoTeamCount ?? 0}팀 (
-                      {expectedAutoTeamSizes.map((s) => `${s}명`).join(", ")})
-                    </span>
+                  {teamFormationMode === "AUTO" ? (
+                    canFormAutoTeams ? (
+                      <span
+                        className="agot-pill teal"
+                        style={{ width: "fit-content" }}
+                      >
+                        자동 편성 예정: {plannedAutoTeamSizes.length}팀 (
+                        {formatTeamSizesSummary(plannedAutoTeamSizes)})
+                      </span>
+                    ) : (
+                      <span
+                        className="agot-pill amber"
+                        style={{ width: "fit-content" }}
+                      >
+                        자동 편성 불가 (최소 4명 이상 필요)
+                      </span>
+                    )
                   ) : (
-                    <span className="agot-pill amber" style={{ width: "fit-content" }}>
-                      4~5명 자동 편성 불가 (수동 팀 편성 필요)
+                    <span
+                      className="agot-pill blue"
+                      style={{ width: "fit-content" }}
+                    >
+                      수동 편성: {manualTeams.length}팀 (배정{" "}
+                      {assignedMemberIds.size}명)
                     </span>
                   )}
                 </div>
@@ -1173,7 +1229,10 @@ export function AgotDraws() {
                 busy ||
                 (isIndividualTeamMode &&
                   teamFormationMode === "MANUAL" &&
-                  !isManualTeamsValid)
+                  !isManualTeamsValid) ||
+                (isIndividualTeamMode &&
+                  teamFormationMode === "AUTO" &&
+                  (individualEntriesQuery.isPending || !canFormAutoTeams))
               }
               onClick={() => void executeGenerate(false)}
             >
