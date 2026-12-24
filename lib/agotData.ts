@@ -226,9 +226,16 @@ export interface EntryMemberItem {
   isLocal?: boolean;
 }
 
+export type EntryKind = "INDIVIDUAL" | "PAIR" | "TEAM";
+export type TeamGenerationType = "MANUAL" | "AUTO";
+
 export interface EntryResponse {
   entryId: number;
   entryNo: number;
+  entryKind?: EntryKind | string;
+  teamGenerationType?: TeamGenerationType | string;
+  teamNo?: number | null;
+  teamName?: string | null;
   displayName: string;
   members: EntryMemberItem[];
   divisionLabel?: string;
@@ -289,6 +296,11 @@ export interface DrawResponse {
   competitionName: string;
   hasDraw: boolean;
   attendedEntryCount: number;
+  individualTeamMode?: boolean;
+  attendedIndividualCount?: number;
+  expectedAutoTeamCount?: number | null;
+  autoTeamFormationPossible?: boolean;
+  expectedAutoTeamSizes?: number[];
   settings?: DrawSettings | null;
   groups: DrawGroupItem[];
   knockout: DrawKnockoutRound[];
@@ -303,6 +315,7 @@ export interface DrawGenerateRequest {
   spreadSameClub?: boolean;
   regenerate?: boolean;
   force?: boolean;
+  manualTeams?: number[][];
 }
 
 export interface SetPointItem {
@@ -516,6 +529,7 @@ export interface NormalizedAgotCompetition {
   description: string;
   status: Status;
   isDoubles: boolean;
+  isTeam: boolean;
   awardsConfirmed: boolean;
 }
 
@@ -554,6 +568,7 @@ export function normalizeAgotCompetition(c: Competition): NormalizedAgotCompetit
     description: String(raw.description ?? criterion?.description ?? ""),
     status: ((raw.status as Status) ?? "SCHEDULED") as Status,
     isDoubles: eventType === "DOUBLES" || eventType === "MIXED_DOUBLES",
+    isTeam: eventType === "TEAM",
     awardsConfirmed: Boolean(raw.awardsConfirmed),
   };
 }
