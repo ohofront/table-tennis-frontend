@@ -334,14 +334,29 @@ export function AgotEntries() {
     }
   }
 
-  async function handleToggleAttendance(entry: EntryResponse) {
-    if (!activeCompetition || !isAdmin) return;
+  async function updateAttendance(targets: EntryResponse[], attended: boolean) {
+    if (!activeCompetition || !isAdmin || busy) return;
+    const changes = targets.filter((entry) => entry.attended !== attended);
+    if (!changes.length) return;
+    setBusy(true);
     setError("");
+    setFeedback("");
     try {
-      await api(
-        `/competitions/${activeCompetition.competitionId}/entries/${entry.entryId}`,
-        json("PATCH", { attended: !entry.attended }),
-      );
+      let failed = 0;
+      for (let i = 0; i < changes.length; i += 4) {
+        const results = await Promise.allSettled(
+          changes.slice(i, i + 4).map((entry) =>
+            api(
+              `/competitions/${activeCompetition.competitionId}/entries/${entry.entryId}`,
+              json("PATCH", { attended }),
+            ),
+          ),
+        );
+        failed += results.filter((r) => r.status === "rejected").length;
+      }
+      if (failed) {
+        setError(`출석 변경 ${changes.length}건 중 ${failed}건이 실패했습니다. 명단을 확인해주세요.`);
+      }
       const entriesPrefix = `/competitions/${activeCompetition.competitionId}/entries`;
       await queryClient.invalidateQueries({
         predicate: (query) => {
@@ -358,6 +373,8 @@ export function AgotEntries() {
       });
     } catch (err) {
       setError((err as Error).message || "출석 상태 변경에 실패했습니다.");
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -576,7 +593,15 @@ export function AgotEntries() {
                     <th>부수</th>
                     <th>소속</th>
                     <th>자격 확인</th>
-                    <th>출석</th>
+                    <th>
+                      <SelectAll
+                        label="출석 전체 선택"
+                        ids={entries.map((e) => e.entryId)}
+                        selected={entries.filter((e) => e.attended).map((e) => e.entryId)}
+                        disabled={!isAdmin || busy}
+                        onChange={(ids) => void updateAttendance(entries, ids.length > 0)}
+                      />
+                    </th>
                     <th>관리</th>
                   </tr>
                 </thead>
@@ -638,13 +663,13 @@ export function AgotEntries() {
                             <input
                               type="checkbox"
                               checked={entry.attended}
-                              disabled={!isAdmin}
+                              disabled={!isAdmin || busy}
                               style={{
                                 width: 15,
                                 height: 15,
                                 accentColor: "#0f766e",
                               }}
-                              onChange={() => void handleToggleAttendance(entry)}
+                              onChange={() => void updateAttendance([entry], !entry.attended)}
                             />
                             <span>출석</span>
                           </label>
