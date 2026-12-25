@@ -10,6 +10,7 @@ import {
   type NormalizedAgotTournament,
 } from "@/lib/agotData";
 import { sanitizeAutoTeamSize } from "@/lib/autoTeamFormation";
+import { sanitizeSetMode, type SetModeCode } from "@/lib/scoring";
 
 export type TeamFormationMode = "AUTO" | "MANUAL";
 
@@ -27,6 +28,7 @@ export const DEFAULT_MANUAL_TEAM_DRAFT: ManualTeamDraft = {
 
 export const MANUAL_TEAM_DRAFTS_STORAGE_KEY = "agot_manual_team_drafts_v1";
 export const AUTO_TEAM_SIZE_STORAGE_KEY = "agot_auto_team_sizes_v1";
+export const SET_MODE_STORAGE_KEY = "agot_set_modes_v1";
 
 export function sanitizeManualTeamDraft(raw: unknown): ManualTeamDraft {
   if (!raw || typeof raw !== "object") {
@@ -137,16 +139,50 @@ function persistAutoTeamSizes(sizes: Record<string, number>) {
   }
 }
 
+function loadSetModes(): Record<string, SetModeCode> {
+  if (typeof window === "undefined") {
+    return {};
+  }
+  try {
+    const raw = window.localStorage.getItem(SET_MODE_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {};
+    }
+    const result: Record<string, SetModeCode> = {};
+    for (const [compId, mode] of Object.entries(parsed)) {
+      if (!compId) continue;
+      const sanitized = sanitizeSetMode(mode);
+      if (sanitized) result[compId] = sanitized;
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+function persistSetModes(modes: Record<string, SetModeCode>) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(SET_MODE_STORAGE_KEY, JSON.stringify(modes));
+  } catch {
+    // ignore storage errors
+  }
+}
+
 interface AgotSelectionState {
   selectedTournamentKey: string;
   selectedCompetitionByTournament: Record<string, string>;
   manualTeamDraftByCompetition: Record<string, ManualTeamDraft>;
   autoTeamSizeByCompetition: Record<string, number>;
+  setModeByCompetition: Record<string, SetModeCode>;
   manualTeamDraftsHydrated: boolean;
   setSelectedTournamentKey: (key: string) => void;
   setSelectedCompetitionId: (tournamentKey: string, competitionId: string) => void;
   hydrateManualTeamDrafts: () => void;
   setAutoTeamSize: (competitionId: string, size: number) => void;
+  setCompetitionSetMode: (competitionId: string, mode: SetModeCode) => void;
   setManualTeamMode: (competitionId: string, mode: TeamFormationMode) => void;
   setManualTeams: (
     competitionId: string,
@@ -211,6 +247,7 @@ export const useAgotStore = create<AgotSelectionState>((set, get) => ({
   selectedCompetitionByTournament: {},
   manualTeamDraftByCompetition: {},
   autoTeamSizeByCompetition: {},
+  setModeByCompetition: {},
   manualTeamDraftsHydrated: false,
   setSelectedTournamentKey: (key) => {
     set({ selectedTournamentKey: key });
@@ -236,9 +273,15 @@ export const useAgotStore = create<AgotSelectionState>((set, get) => ({
       ...storedSizes,
       ...get().autoTeamSizeByCompetition,
     };
+    const storedModes = loadSetModes();
+    const mergedModes = {
+      ...storedModes,
+      ...get().setModeByCompetition,
+    };
     set({
       manualTeamDraftByCompetition: merged,
       autoTeamSizeByCompetition: mergedSizes,
+      setModeByCompetition: mergedModes,
       manualTeamDraftsHydrated: true,
     });
   },
@@ -253,6 +296,19 @@ export const useAgotStore = create<AgotSelectionState>((set, get) => ({
     };
     set({ autoTeamSizeByCompetition: next });
     persistAutoTeamSizes(next);
+  },
+  setCompetitionSetMode: (competitionId, mode) => {
+    if (!competitionId) return;
+    const sanitized = sanitizeSetMode(mode);
+    if (!sanitized) return;
+    const current = get().setModeByCompetition;
+    if (current[competitionId] === sanitized) return;
+    const next = {
+      ...current,
+      [competitionId]: sanitized,
+    };
+    set({ setModeByCompetition: next });
+    persistSetModes(next);
   },
   setManualTeamMode: (competitionId, mode) => {
     if (!competitionId) return;
@@ -335,9 +391,11 @@ export const useAgotStore = create<AgotSelectionState>((set, get) => ({
     if (!competitionId) return;
     const current = get().manualTeamDraftByCompetition;
     const currentSizes = get().autoTeamSizeByCompetition;
+    const currentModes = get().setModeByCompetition;
     const hasDraft = competitionId in current;
     const hasSize = competitionId in currentSizes;
-    if (!hasDraft && !hasSize) return;
+    const hasMode = competitionId in currentModes;
+    if (!hasDraft && !hasSize && !hasMode) return;
     if (hasDraft) {
       const next = { ...current };
       delete next[competitionId];
@@ -349,6 +407,12 @@ export const useAgotStore = create<AgotSelectionState>((set, get) => ({
       delete nextSizes[competitionId];
       set({ autoTeamSizeByCompetition: nextSizes });
       persistAutoTeamSizes(nextSizes);
+    }
+    if (hasMode) {
+      const nextModes = { ...currentModes };
+      delete nextModes[competitionId];
+      set({ setModeByCompetition: nextModes });
+      persistSetModes(nextModes);
     }
   },
 }));
