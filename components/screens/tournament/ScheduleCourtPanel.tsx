@@ -1,4 +1,5 @@
 "use client";
+import { SelectAll } from "@/components/common/SelectAll";
 import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api, json } from "@/lib/api";
@@ -390,20 +391,11 @@ export function ScheduleCourtPanel({
               <thead>
                 <tr>
                   <th className="w-10">
-                    <input
-                      type="checkbox"
-                      aria-label="전체 선택"
-                      checked={
-                        drafts.length > 0 &&
-                        selectedIds.length === drafts.length
-                      }
-                      onChange={() =>
-                        setSelectedIds(
-                          selectedIds.length === drafts.length
-                            ? []
-                            : drafts.map((d) => d.matchId),
-                        )
-                      }
+                    <SelectAll
+                      compact
+                      ids={drafts.map((d) => d.matchId)}
+                      selected={selectedIds}
+                      onChange={setSelectedIds}
                     />
                   </th>
                   <th>경기번호</th>

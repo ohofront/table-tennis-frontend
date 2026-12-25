@@ -1,4 +1,5 @@
 "use client";
+import { SelectAll } from "@/components/common/SelectAll";
 import { useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
@@ -338,14 +339,6 @@ export function ParticipantsManager({
     }
   }
 
-  function toggleAll() {
-    if (selectedIds.length === participants.length) {
-      setSelectedIds([]);
-    } else {
-      setSelectedIds(participants.map((p) => p.participantId));
-    }
-  }
-
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between flex-wrap gap-2">
@@ -547,14 +540,11 @@ export function ParticipantsManager({
                   <thead>
                     <tr>
                       <th className="w-10">
-                        <input
-                          type="checkbox"
-                          aria-label="전체 선택"
-                          checked={
-                            participants.length > 0 &&
-                            selectedIds.length === participants.length
-                          }
-                          onChange={toggleAll}
+                        <SelectAll
+                          compact
+                          ids={participants.map((p) => p.participantId)}
+                          selected={selectedIds}
+                          onChange={setSelectedIds}
                         />
                       </th>
                       <th>No</th>

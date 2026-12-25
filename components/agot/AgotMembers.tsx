@@ -1,4 +1,5 @@
 "use client";
+import { SelectAll } from "@/components/common/SelectAll";
 
 import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -112,10 +113,6 @@ export function AgotMembers() {
   const selectedRows = selectableRows.filter((row) =>
       selectedRowNumbers.has(row.rowNumber),
   );
-  const allSelectableChecked =
-      selectableRows.length > 0 &&
-      selectedRows.length === selectableRows.length;
-
   async function handleDownloadTemplate() {
     setError("");
     setTemplateBusy(true);
@@ -199,16 +196,6 @@ export function AgotMembers() {
       else next.add(rowNumber);
       return next;
     });
-  }
-
-  function handleToggleAllSelectable() {
-    if (allSelectableChecked) {
-      setSelectedRowNumbers(new Set());
-    } else {
-      setSelectedRowNumbers(
-          new Set(selectableRows.map((row) => row.rowNumber)),
-      );
-    }
   }
 
   async function handleBulkRegister() {
@@ -914,17 +901,12 @@ export function AgotMembers() {
                   <thead>
                   <tr>
                     <th>
-                      <input
-                          type="checkbox"
-                          aria-label="전체 선택"
-                          checked={allSelectableChecked}
-                          disabled={bulkBusy || selectableRows.length === 0}
-                          onChange={handleToggleAllSelectable}
-                          style={{
-                            width: 16,
-                            height: 16,
-                            accentColor: "#0f766e",
-                          }}
+                      <SelectAll
+                        compact
+                        ids={selectableRows.map((row) => row.rowNumber)}
+                        selected={Array.from(selectedRowNumbers)}
+                        disabled={bulkBusy}
+                        onChange={(ids) => setSelectedRowNumbers(new Set(ids))}
                       />
                     </th>
                     <th>행</th>
