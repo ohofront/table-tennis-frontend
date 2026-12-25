@@ -1,4 +1,5 @@
 "use client";
+import { SelectAll } from "@/components/common/SelectAll";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -922,6 +923,12 @@ export function AgotDraws() {
                       />
                     </div>
 
+                    <SelectAll
+                      preserveHidden
+                      ids={filteredUnassignedPlayers.map((p) => p.memberId)}
+                      selected={checkedUnassignedIds}
+                      onChange={setCheckedUnassignedIds}
+                    />
                     {filteredUnassignedPlayers.length === 0 ? (
                       <div
                         className="agot-notice-box"

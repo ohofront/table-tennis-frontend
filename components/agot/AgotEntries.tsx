@@ -1,4 +1,5 @@
 "use client";
+import { SelectAll } from "@/components/common/SelectAll";
 import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Plus, X } from "lucide-react";
@@ -889,7 +890,14 @@ export function AgotEntries() {
                     <table className="agot-table">
                       <thead>
                         <tr>
-                          <th>선택</th>
+                          <th>
+                            <SelectAll
+                              preserveHidden
+                              ids={candidateMembers.map((m) => m.memberId)}
+                              selected={selectedMemberIds}
+                              onChange={setSelectedMemberIds}
+                            />
+                          </th>
                           <th>이름</th>
                           <th>성별</th>
                           <th>관내부수</th>
@@ -906,6 +914,7 @@ export function AgotEntries() {
                               <td>
                                 <input
                                   type="checkbox"
+                                  aria-label={m.name + " 선택"}
                                   checked={checked}
                                   style={{
                                     width: 16,

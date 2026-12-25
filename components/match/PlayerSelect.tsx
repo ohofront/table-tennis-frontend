@@ -1,4 +1,5 @@
 "use client";
+import { SelectAll } from "@/components/common/SelectAll";
 import { useId, useState } from "react";
 import { useList } from "@/hooks/useApi";
 import { useDebounce } from "@/hooks/useDebounce";
@@ -54,6 +55,18 @@ export function PlayerSelect({
         empty={!normalizedList.length}
         retry={() => players.refetch()}
       >
+        <SelectAll
+          preserveHidden
+          ids={normalizedList.map((p) => p.userId).filter((id) => !excluded.includes(id))}
+          selected={value}
+          onChange={(ids) => {
+            setKnown((prev) => ({
+              ...prev,
+              ...Object.fromEntries(normalizedList.map((p) => [p.userId, p.name])),
+            }));
+            onChange(ids);
+          }}
+        />
         <div className="player-options">
           {normalizedList.map((player) => (
             <label key={player.userId}>
