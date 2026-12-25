@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   PlayCircle,
@@ -10,8 +10,16 @@ import {
 import { useApi, useList } from "@/hooks/useApi";
 import { api, json, queryString } from "@/lib/api";
 import type { Match, MatchSet } from "@/lib/types";
-import { scoreMatch } from "@/lib/scoring";
-import { useActiveTournament } from "@/store/agot";
+import {
+  MAX_MATCH_SETS,
+  SET_MODE_OPTIONS,
+  getSetModeOption,
+  resolveSetMode,
+  scoreMatch,
+  validateMatchSetWins,
+  type SetModeCode,
+} from "@/lib/scoring";
+import { useActiveTournament, useAgotStore } from "@/store/agot";
 import {
   downloadCsv,
   normalizeAgotMatch,
@@ -39,8 +47,18 @@ export function AgotMatches() {
   } = useActiveTournament(true);
 
   const compId = activeCompetition?.competitionId ?? "";
+  const hydrateManualTeamDrafts = useAgotStore(
+    (s) => s.hydrateManualTeamDrafts,
+  );
+  const storedSetMode = useAgotStore((s) =>
+    compId ? s.setModeByCompetition[compId] : undefined,
+  );
   const [stageFilter, setStageFilter] = useState<string>("ALL");
   const [groupFilter, setGroupFilter] = useState<string>("ALL");
+
+  useEffect(() => {
+    hydrateManualTeamDrafts();
+  }, [hydrateManualTeamDrafts]);
 
   const drawQuery = useApi<DrawResponse>(
     `/competitions/${compId}/draw`,
@@ -59,6 +77,7 @@ export function AgotMatches() {
   const [editingMatch, setEditingMatch] = useState<NormalizedAgotMatch | null>(
     null,
   );
+  const [resultSetMode, setResultSetMode] = useState<SetModeCode>("BO5");
   const [sideAWinsInput, setSideAWinsInput] = useState<string>("");
   const [sideBWinsInput, setSideBWinsInput] = useState<string>("");
   const [setRows, setSetRows] = useState<{ a: string; b: string }[]>([]);
@@ -116,7 +135,24 @@ export function AgotMatches() {
   function openResultModal(m: NormalizedAgotMatch) {
     setEditingMatch(m);
     setModalError("");
-    const bestOf = m.bestOf || 5;
+    const maxExistingSet = m.sets.reduce(
+      (max, s) => Math.max(max, s.setNumber),
+      0,
+    );
+    const effectiveBestOf = Math.max(m.bestOf || 5, maxExistingSet);
+    const initialMode = resolveSetMode(
+      effectiveBestOf,
+      activeCompetition?.isTeam,
+      storedSetMode,
+      drawQuery.data?.settings?.bestOf === effectiveBestOf
+        ? drawQuery.data.settings.playAllSets
+        : undefined,
+    );
+    setResultSetMode(initialMode);
+    const rowCount = Math.min(
+      MAX_MATCH_SETS,
+      Math.max(getSetModeOption(initialMode).bestOf, maxExistingSet),
+    );
     setSideAWinsInput(
       m.status === "COMPLETED" || m.sideASets > 0 ? String(m.sideASets) : "",
     );
@@ -124,13 +160,25 @@ export function AgotMatches() {
       m.status === "COMPLETED" || m.sideBSets > 0 ? String(m.sideBSets) : "",
     );
     setSetRows(
-      Array.from({ length: bestOf }, (_, i) => {
+      Array.from({ length: rowCount }, (_, i) => {
         const found = m.sets.find((s) => s.setNumber === i + 1);
         return {
           a: found ? String(found.a) : "",
           b: found ? String(found.b) : "",
         };
       }),
+    );
+  }
+
+  function handleResultSetModeChange(nextMode: SetModeCode) {
+    setResultSetMode(nextMode);
+    setModalError("");
+    const nextRowCount = Math.min(
+      MAX_MATCH_SETS,
+      getSetModeOption(nextMode).bestOf,
+    );
+    setSetRows((prev) =>
+      Array.from({ length: nextRowCount }, (_, i) => prev[i] ?? { a: "", b: "" }),
     );
   }
 
@@ -142,24 +190,27 @@ export function AgotMatches() {
       return;
     }
 
-    const bestOf = editingMatch.bestOf || 5;
-    const winTarget = Math.floor(bestOf / 2) + 1;
+    const modeOption = getSetModeOption(resultSetMode);
+    const bestOf = modeOption.bestOf;
+    const isTeamSetMode = modeOption.isTeamSetMode;
     const aWins = Number(sideAWinsInput);
     const bWins = Number(sideBWinsInput);
 
-    if (
-      sideAWinsInput.trim() === "" ||
-      sideBWinsInput.trim() === "" ||
-      !Number.isInteger(aWins) ||
-      !Number.isInteger(bWins) ||
-      !(
-        (aWins === winTarget && bWins >= 0 && bWins < winTarget) ||
-        (bWins === winTarget && aWins >= 0 && aWins < winTarget)
-      )
-    ) {
+    if (sideAWinsInput.trim() === "" || sideBWinsInput.trim() === "") {
+      const winTarget = Math.floor(bestOf / 2) + 1;
       setModalError(
-        `유효한 세트 승수를 입력해주세요 (${bestOf}전 ${winTarget}선승 기준).`,
+        isTeamSetMode
+          ? `유효한 세트 승수를 입력해주세요 (${modeOption.label}: ${winTarget}선승 또는 총 ${bestOf}세트 합계).`
+          : `유효한 세트 승수를 입력해주세요 (${bestOf}전 ${winTarget}선승 기준).`,
       );
+      return;
+    }
+
+    const winsError = validateMatchSetWins(aWins, bWins, resultSetMode, {
+      allowDraw: editingMatch.stage !== "KNOCKOUT",
+    });
+    if (winsError) {
+      setModalError(winsError);
       return;
     }
 
@@ -189,7 +240,9 @@ export function AgotMatches() {
 
     // 세트별 점수를 하나라도 입력한 경우에는 11점제·듀스 규칙 및 세트 승수 일치 검증
     if (filledForValidation.length > 0) {
-      const scored = scoreMatch(filledForValidation, bestOf);
+      const scored = scoreMatch(filledForValidation, bestOf, {
+        allowFullSets: isTeamSetMode,
+      });
       if (scored.errors.length > 0) {
         setModalError(scored.errors[0]);
         return;
@@ -478,8 +531,24 @@ export function AgotMatches() {
               <strong>
                 {editingMatch.sideAName} vs {editingMatch.sideBName}
               </strong>{" "}
-              · {editingMatch.bestOf}전{" "}
-              {Math.floor(editingMatch.bestOf / 2) + 1}선승
+              · {getSetModeOption(resultSetMode).label}
+            </div>
+
+            <div className="field" style={{ marginBottom: 14 }}>
+              <label htmlFor="res-set-mode">세트 방식 / 입력 세트 수</label>
+              <select
+                id="res-set-mode"
+                value={resultSetMode}
+                onChange={(e) =>
+                  handleResultSetModeChange(e.target.value as SetModeCode)
+                }
+              >
+                {SET_MODE_OPTIONS.map((option) => (
+                  <option key={option.code} value={option.code}>
+                    {option.label} ({option.bestOf}세트)
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div className="agot-select-grid" style={{ marginBottom: 14 }}>
@@ -489,7 +558,7 @@ export function AgotMatches() {
                   id="res-a-wins"
                   type="number"
                   min={0}
-                  max={editingMatch.bestOf}
+                  max={getSetModeOption(resultSetMode).bestOf}
                   required
                   value={sideAWinsInput}
                   onChange={(e) => setSideAWinsInput(e.target.value)}
@@ -501,7 +570,7 @@ export function AgotMatches() {
                   id="res-b-wins"
                   type="number"
                   min={0}
-                  max={editingMatch.bestOf}
+                  max={getSetModeOption(resultSetMode).bestOf}
                   required
                   value={sideBWinsInput}
                   onChange={(e) => setSideBWinsInput(e.target.value)}

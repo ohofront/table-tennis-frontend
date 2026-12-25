@@ -591,7 +591,7 @@ export interface NormalizedAgotMatch {
   sideBName: string;
   sideASets: number;
   sideBSets: number;
-  winnerSide: "A" | "B" | null;
+  winnerSide: "A" | "B" | "DRAW" | null;
   winnerName: string;
   status: Status;
   isBye: boolean;
@@ -651,19 +651,31 @@ export function normalizeAgotMatch(
 
   const rawWinner = String(raw.winnerSide ?? m.winnerSide ?? "");
   const status = ((m.status ?? raw.status ?? "SCHEDULED") as Status);
-  let winnerSide: "A" | "B" | null =
+  let winnerSide: "A" | "B" | "DRAW" | null =
     rawWinner === "SIDE_A" || rawWinner === "A"
       ? "A"
       : rawWinner === "SIDE_B" || rawWinner === "B"
         ? "B"
-        : null;
-  if (!winnerSide && status === "COMPLETED" && sideASets !== sideBSets) {
-    winnerSide = sideASets > sideBSets ? "A" : "B";
+        : rawWinner === "DRAW"
+          ? "DRAW"
+          : null;
+  if (!winnerSide && status === "COMPLETED") {
+    if (sideASets !== sideBSets) {
+      winnerSide = sideASets > sideBSets ? "A" : "B";
+    } else if (sideASets > 0) {
+      winnerSide = "DRAW";
+    }
   }
 
   const winnerName =
     String(raw.winnerName ?? "") ||
-    (winnerSide === "A" ? sideAName : winnerSide === "B" ? sideBName : "-");
+    (winnerSide === "A"
+      ? sideAName
+      : winnerSide === "B"
+        ? sideBName
+        : winnerSide === "DRAW"
+          ? "무승부"
+          : "-");
 
   const codePrefix = isGroupStage ? "L" : "T";
   const matchCode =
