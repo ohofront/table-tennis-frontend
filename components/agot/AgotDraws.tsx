@@ -24,6 +24,12 @@ import {
   calculateAutoTeamSizes,
   formatTeamSizesSummary,
 } from "@/lib/autoTeamFormation";
+import {
+  SET_MODE_OPTIONS,
+  getSetModeOption,
+  resolveSetMode,
+  type SetModeCode,
+} from "@/lib/scoring";
 import { TournamentCompetitionBar } from "@/components/agot/TournamentCompetitionBar";
 import { QueryState } from "@/components/common/QueryState";
 import { useAuth } from "@/store/auth";
@@ -72,7 +78,7 @@ export function AgotDraws() {
   const [format, setFormat] = useState<DrawFormatCode>("GROUP_THEN_KNOCKOUT");
   const [groupCount, setGroupCount] = useState(2);
   const [qualifyCount, setQualifyCount] = useState(2);
-  const [bestOf, setBestOf] = useState(5);
+  const [setMode, setSetMode] = useState<SetModeCode>("BO5");
   const [tableCount, setTableCount] = useState(2);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -85,6 +91,12 @@ export function AgotDraws() {
       : DEFAULT_AUTO_TEAM_SIZE,
   );
   const setStoreAutoTeamSize = useAgotStore((s) => s.setAutoTeamSize);
+  const storedSetMode = useAgotStore((s) =>
+    compId ? s.setModeByCompetition[compId] : undefined,
+  );
+  const setStoreCompetitionSetMode = useAgotStore(
+    (s) => s.setCompetitionSetMode,
+  );
   const manualTeamDraft = useAgotStore((s) =>
     compId ? s.manualTeamDraftByCompetition[compId] : undefined,
   );
@@ -139,19 +151,30 @@ export function AgotDraws() {
 
   useEffect(() => {
     const s = draw?.settings;
-    if (!s) return;
-    if (
-      s.format === "GROUP_THEN_KNOCKOUT" ||
-      s.format === "ROUND_ROBIN" ||
-      s.format === "SINGLE_ELIMINATION"
-    ) {
-      setFormat(s.format);
+    if (s) {
+      if (
+        s.format === "GROUP_THEN_KNOCKOUT" ||
+        s.format === "ROUND_ROBIN" ||
+        s.format === "SINGLE_ELIMINATION"
+      ) {
+        setFormat(s.format);
+      }
+      if (s.groupCount) setGroupCount(s.groupCount);
+      if (s.qualifyPerGroup) setQualifyCount(s.qualifyPerGroup);
+      if (s.bestOf) {
+        setSetMode(
+          resolveSetMode(s.bestOf, activeCompetition?.isTeam, storedSetMode, s.playAllSets),
+        );
+      } else if (storedSetMode) {
+        setSetMode(storedSetMode);
+      } else {
+        setSetMode("BO5");
+      }
+      if (s.tableCount) setTableCount(s.tableCount);
+      return;
     }
-    if (s.groupCount) setGroupCount(s.groupCount);
-    if (s.qualifyPerGroup) setQualifyCount(s.qualifyPerGroup);
-    if (s.bestOf) setBestOf(s.bestOf);
-    if (s.tableCount) setTableCount(s.tableCount);
-  }, [compId, draw?.settings]);
+    setSetMode(storedSetMode ?? "BO5");
+  }, [compId, draw?.settings, activeCompetition?.isTeam, storedSetMode]);
 
   // 종목 변경 시 일시적 UI 상태만 초기화 (수동 팀 편성 초안은 유지)
   useEffect(() => {
@@ -387,11 +410,14 @@ export function AgotDraws() {
       teamsPayload = autoTeams;
     }
 
+    const selectedSetMode = getSetModeOption(setMode);
+
     const payload: DrawGenerateRequest = {
       format,
       groupCount: Math.max(1, groupCount),
       qualifyPerGroup: Math.max(1, qualifyCount),
-      bestOf,
+      bestOf: selectedSetMode.bestOf,
+      playAllSets: selectedSetMode.isTeamSetMode,
       tableCount: Math.max(1, tableCount),
       spreadSameClub: true,
       regenerate: true,
@@ -407,6 +433,7 @@ export function AgotDraws() {
         `/competitions/${compId}/draw`,
         json("POST", payload),
       );
+      if (compId) setStoreCompetitionSetMode(compId, setMode);
       await queryClient.invalidateQueries();
       setFeedback(
         useManualTeams
@@ -671,12 +698,17 @@ export function AgotDraws() {
               <label htmlFor="draw-bestof">세트 방식</label>
               <select
                 id="draw-bestof"
-                value={bestOf}
-                onChange={(e) => setBestOf(Number(e.target.value))}
+                value={setMode}
+                onChange={(e) => {
+                  const nextMode = e.target.value as SetModeCode;
+                  setSetMode(nextMode);
+                }}
               >
-                <option value={5}>5전 3선승</option>
-                <option value={3}>3전 2선승</option>
-                <option value={7}>7전 4선승</option>
+                {SET_MODE_OPTIONS.map((option) => (
+                  <option key={option.code} value={option.code}>
+                    {option.label}
+                  </option>
+                ))}
               </select>
             </div>
 

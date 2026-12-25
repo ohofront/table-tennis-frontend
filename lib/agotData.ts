@@ -276,6 +276,7 @@ export interface DrawSettings {
   bestOf?: number;
   tableCount?: number;
   spreadSameClub?: boolean;
+  playAllSets?: boolean;
 }
 
 export interface DrawGroupItem {
@@ -313,6 +314,7 @@ export interface DrawGenerateRequest {
   bestOf?: number;
   tableCount?: number;
   spreadSameClub?: boolean;
+  playAllSets?: boolean;
   regenerate?: boolean;
   force?: boolean;
   manualTeams?: number[][];
