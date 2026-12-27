@@ -33,6 +33,10 @@ import { QueryState } from "@/components/common/QueryState";
 import { Modal } from "@/components/common/Modal";
 import { useAuth } from "@/store/auth";
 
+function resultSideLabel(name: string) {
+  return name.replace(/(팀)\s*\(.*\)\s*$/, "$1");
+}
+
 export function AgotMatches() {
   const queryClient = useQueryClient();
   const isAdmin = useAuth((s) => s.session?.user.role === "ADMIN");
@@ -564,36 +568,9 @@ export function AgotMatches() {
               </select>
             </div>
 
-            <div className="agot-select-grid" style={{ marginBottom: 14 }}>
-              <div className="field">
-                <label htmlFor="res-a-wins">A 세트 승수 *</label>
-                <input
-                  id="res-a-wins"
-                  type="number"
-                  min={0}
-                  max={getSetModeOption(resultSetMode).bestOf}
-                  required
-                  value={sideAWinsInput}
-                  onChange={(e) => setSideAWinsInput(e.target.value)}
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="res-b-wins">B 세트 승수 *</label>
-                <input
-                  id="res-b-wins"
-                  type="number"
-                  min={0}
-                  max={getSetModeOption(resultSetMode).bestOf}
-                  required
-                  value={sideBWinsInput}
-                  onChange={(e) => setSideBWinsInput(e.target.value)}
-                />
-              </div>
-            </div>
-
             <p className="muted" style={{ fontSize: 12, marginBottom: 10 }}>
-              세트별 점수는 선택 입력입니다. 점수를 입력할 경우 진행한 모든 세트를
-              적어야 합니다 (11점제, 10:10 이후 듀스 2점 차).
+              세트별 점수를 입력하면 아래에 승수가 자동으로 집계됩니다. 진행한 모든 세트를
+              입력하거나 승수만 직접 입력하세요. (11점제, 듀스 시 2점 차)
             </p>
 
             <div className="agot-table-wrap">
@@ -643,6 +620,37 @@ export function AgotMatches() {
                   ))}
                 </tbody>
               </table>
+            </div>
+
+            <div className="agot-select-grid" style={{ marginTop: 14 }}>
+              <div className="field">
+                <label htmlFor="res-a-wins">
+                  {resultSideLabel(editingMatch.sideAName)} 세트 승수 *
+                </label>
+                <input
+                  id="res-a-wins"
+                  type="number"
+                  min={0}
+                  max={getSetModeOption(resultSetMode).bestOf}
+                  required
+                  value={sideAWinsInput}
+                  onChange={(e) => setSideAWinsInput(e.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="res-b-wins">
+                  {resultSideLabel(editingMatch.sideBName)} 세트 승수 *
+                </label>
+                <input
+                  id="res-b-wins"
+                  type="number"
+                  min={0}
+                  max={getSetModeOption(resultSetMode).bestOf}
+                  required
+                  value={sideBWinsInput}
+                  onChange={(e) => setSideBWinsInput(e.target.value)}
+                />
+              </div>
             </div>
 
             {modalError && (
