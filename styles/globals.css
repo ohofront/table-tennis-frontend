@@ -1820,8 +1820,8 @@ body:has(.agot-shell) {
 }
 
 .agot-main-content {
-  max-width: 1240px;
-  padding: 28px 34px 56px;
+  max-width: none;
+  padding: 28px 20px 56px;
 }
 
 /* Page header & buttons */
@@ -2326,7 +2326,7 @@ body:has(.agot-shell) {
     width: 100%;
   }
   .agot-main-content {
-    padding: 20px 16px 40px;
+    padding: 20px 12px 40px;
   }
   .agot-topbar {
     padding: 0 16px;
