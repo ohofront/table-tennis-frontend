@@ -16,6 +16,7 @@ import {
   getSetModeOption,
   resolveSetMode,
   scoreMatch,
+  setWinner,
   validateMatchSetWins,
   type SetModeCode,
 } from "@/lib/scoring";
@@ -170,6 +171,15 @@ export function AgotMatches() {
     );
   }
 
+  function updateScores(rows: typeof setRows) {
+    setSetRows(rows);
+    const winners = rows.map(({ a, b }) =>
+      a && b ? setWinner(Number(a), Number(b)) : null,
+    );
+    setSideAWinsInput(String(winners.filter((winner) => winner === "A").length));
+    setSideBWinsInput(String(winners.filter((winner) => winner === "B").length));
+  }
+
   function handleResultSetModeChange(nextMode: SetModeCode) {
     setResultSetMode(nextMode);
     setModalError("");
@@ -177,9 +187,12 @@ export function AgotMatches() {
       MAX_MATCH_SETS,
       getSetModeOption(nextMode).bestOf,
     );
-    setSetRows((prev) =>
-      Array.from({ length: nextRowCount }, (_, i) => prev[i] ?? { a: "", b: "" }),
+    const rows = Array.from(
+      { length: nextRowCount },
+      (_, i) => setRows[i] ?? { a: "", b: "" },
     );
+    if (setRows.some(({ a, b }) => a || b)) updateScores(rows);
+    else setSetRows(rows);
   }
 
   async function handleSaveResult(e: React.FormEvent) {
@@ -608,7 +621,7 @@ export function AgotMatches() {
                           onChange={(e) => {
                             const next = [...setRows];
                             next[idx] = { ...next[idx], a: e.target.value };
-                            setSetRows(next);
+                            updateScores(next);
                           }}
                         />
                       </td>
@@ -622,7 +635,7 @@ export function AgotMatches() {
                           onChange={(e) => {
                             const next = [...setRows];
                             next[idx] = { ...next[idx], b: e.target.value };
-                            setSetRows(next);
+                            updateScores(next);
                           }}
                         />
                       </td>
