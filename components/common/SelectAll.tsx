@@ -26,8 +26,8 @@ export function SelectAll<T>({
   selected,
   onChange,
   disabled,
-  label = "전체 선택",
-  compact,
+  label,
+
   preserveHidden,
 }: {
   ids: T[];
@@ -35,7 +35,7 @@ export function SelectAll<T>({
   onChange: (next: T[]) => void;
   disabled?: boolean;
   label?: string;
-  compact?: boolean;
+
   preserveHidden?: boolean;
 }) {
   const { all, partial, toggle } = selectionState(
@@ -43,12 +43,13 @@ export function SelectAll<T>({
     selected,
     preserveHidden,
   );
-  const action = all ? label.replace("선택", "해제") : label;
+  const action = [label, all ? "전체 해제" : "전체 선택"]
+    .filter(Boolean)
+    .join(" ");
   return (
     <label
       className="agot-check-label"
       style={{ minHeight: 24, whiteSpace: "nowrap" }}
-      title={action}
     >
       <input
         type="checkbox"
@@ -60,7 +61,7 @@ export function SelectAll<T>({
         disabled={disabled || !ids.length}
         onChange={() => onChange(toggle())}
       />
-      {!compact && action}
+      {label}
     </label>
   );
 }

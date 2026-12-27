@@ -902,7 +902,6 @@ export function AgotMembers() {
                   <tr>
                     <th>
                       <SelectAll
-                        compact
                         ids={selectableRows.map((row) => row.rowNumber)}
                         selected={Array.from(selectedRowNumbers)}
                         disabled={bulkBusy}

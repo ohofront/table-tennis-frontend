@@ -392,7 +392,6 @@ export function ScheduleCourtPanel({
                 <tr>
                   <th className="w-10">
                     <SelectAll
-                      compact
                       ids={drafts.map((d) => d.matchId)}
                       selected={selectedIds}
                       onChange={setSelectedIds}

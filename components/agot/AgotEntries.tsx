@@ -595,7 +595,7 @@ export function AgotEntries() {
                     <th>자격 확인</th>
                     <th>
                       <SelectAll
-                        label="출석 전체 선택"
+                        label="출석"
                         ids={entries.map((e) => e.entryId)}
                         selected={entries.filter((e) => e.attended).map((e) => e.entryId)}
                         disabled={!isAdmin || busy}

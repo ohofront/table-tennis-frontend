@@ -541,7 +541,6 @@ export function ParticipantsManager({
                     <tr>
                       <th className="w-10">
                         <SelectAll
-                          compact
                           ids={participants.map((p) => p.participantId)}
                           selected={selectedIds}
                           onChange={setSelectedIds}
