@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { recentPages } from "@/lib/recentPages";
+import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   BookOpenCheck,
@@ -16,6 +17,7 @@ import {
   Trophy,
   UserCog,
   Users,
+  X,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -91,7 +93,61 @@ function resolveBreadcrumb(path: string): { group: string; label: string } {
     return { group: "대회 운영관리", label: "경기 상세 / 점수 기록" };
   }
 
-  return { group: "대회 운영관리", label: "대회 운영" };
+  const labels: Record<string, string> = {
+    teams: "팀 관리", notices: "공지사항", boards: "게시판",
+    competitions: "조 관리", rankings: "랭킹",
+  };
+  return { group: "대회 운영관리", label: labels[path.split("/")[1]] ?? "대회 운영" };
+}
+
+function RecentTabs({ path, storageKey, isAdmin }: {
+  path: string;
+  storageKey: string;
+  isAdmin: boolean;
+}) {
+  const [pages, setPages] = useState<string[]>([]);
+
+  useEffect(() => {
+    let saved: unknown = [];
+    try {
+      saved = JSON.parse(localStorage.getItem(storageKey) ?? "[]");
+    } catch {
+      // Use in-memory navigation when storage is unavailable.
+    }
+    setPages((prev) => recentPages(path, prev.length ? prev : saved, isAdmin));
+  }, [path, storageKey, isAdmin]);
+
+  useEffect(() => {
+    if (pages[0] !== path) return;
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(pages));
+    } catch {
+      // Storage may be disabled.
+    }
+  }, [pages, path, storageKey]);
+
+  return (
+    <nav className="agot-recent" aria-label="최근 방문 화면">
+      {recentPages(path, pages, isAdmin).map((href) => {
+        const active = href === path;
+        const { label } = resolveBreadcrumb(href);
+        const title = href.split("/").length > 2 ? label + " · " + href.split("/").pop() : label;
+        return (
+          <div className="agot-recent-tab" key={href}>
+            <Link href={href} aria-current={active ? "page" : undefined} title={title}>
+              {title}
+            </Link>
+            {!active && (
+              <button type="button" aria-label={title + " 탭 닫기"}
+                onClick={() => setPages((prev) => prev.filter((p) => p !== href))}>
+                <X size={14} />
+              </button>
+            )}
+          </div>
+        );
+      })}
+    </nav>
+  );
 }
 
 export function Shell({ children }: { children: React.ReactNode }) {
@@ -104,6 +160,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
 
   const isAdmin = session?.user?.role === "ADMIN";
   const currentBreadcrumb = resolveBreadcrumb(path);
+  const recentKey = "agot_recent_v1:" + (session?.user.userId ?? "guest");
 
   async function logout() {
     setBusy(true);
@@ -182,9 +239,12 @@ export function Shell({ children }: { children: React.ReactNode }) {
             <div className="agot-breadcrumb">
               <span>{currentBreadcrumb.group}</span>
               <span className="agot-bc-sep">/</span>
-              <strong>{currentBreadcrumb.label}</strong>
+              {(path === "/login" || path === "/signup") && <strong>{currentBreadcrumb.label}</strong>}
             </div>
 
+            {path !== "/login" && path !== "/signup" && (
+              <RecentTabs key={recentKey} storageKey={recentKey} path={path} isAdmin={isAdmin} />
+            )}
             <div className="account agot-topbar-right">
 
               <Link href="/manual" className="agot-top-btn">

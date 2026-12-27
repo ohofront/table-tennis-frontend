@@ -2340,3 +2340,63 @@ body:has(.agot-shell) {
     grid-template-columns: 1fr;
   }
 }
+
+.agot-topbar { gap: 12px; }
+.agot-breadcrumb, .agot-topbar-right { flex: none; }
+.agot-recent {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  padding: 3px 0;
+}
+.agot-recent-tab {
+  display: flex;
+  align-items: center;
+  flex: 0 1 auto;
+  min-width: 94px;
+  border-radius: 6px;
+  border: 1px solid var(--agot-border);
+  color: #475569;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.agot-recent-tab:first-child {
+  flex: none;
+  min-width: auto;
+  background: #f0fdfa;
+  color: #115e59;
+  border-color: #99d5cc;
+}
+.agot-recent-tab a {
+  padding: 8px 10px;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.agot-recent-tab a:not([aria-current]) { padding-right: 2px; }
+.agot-recent-tab button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 28px;
+  background: transparent;
+  border: none;
+  color: #64748b;
+  cursor: pointer;
+}
+.agot-recent-tab:hover, .agot-recent-tab button:hover { color: #0f766e; background: #f0fdfa; }
+@media (max-width: 1150px) {
+  .agot-topbar:has(.agot-recent) {
+    height: auto;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding-block: 8px;
+  }
+  .agot-recent { order: 3; flex-basis: 100%; }
+  .agot-recent-tab { flex: none; min-width: auto; }
+  .agot-bc-sep { display: none; }
+}
