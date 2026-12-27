@@ -2388,7 +2388,12 @@ body:has(.agot-shell) {
   color: #64748b;
   cursor: pointer;
 }
-.agot-recent-tab:hover, .agot-recent-tab button:hover { color: #0f766e; background: #f0fdfa; }
+.agot-recent-tab:hover, .agot-recent-tab button:hover,
+a.agot-kv-row:hover { color: #0f766e; background: #f0fdfa; }
+a.agot-stat-card:hover, a.agot-stat-card:focus-visible {
+  border-color: var(--agot-teal);
+  box-shadow: 0 3px 10px #0f766e14;
+}
 @media (max-width: 1150px) {
   .agot-topbar:has(.agot-recent) {
     height: auto;
