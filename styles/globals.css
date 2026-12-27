@@ -2009,6 +2009,37 @@ body:has(.agot-shell) {
   gap: 16px;
   margin-bottom: 16px;
 }
+.agot-manual-teams {
+  grid-auto-rows: clamp(420px, 72dvh, 760px);
+  margin-bottom: 0;
+}
+.agot-unassigned-panel,
+.agot-unassigned-list,
+.agot-assigned-list {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.agot-unassigned-list,
+.agot-assigned-list {
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  gap: 10px;
+}
+.agot-unassigned-list {
+  flex: 1;
+  gap: 6px;
+}
+.agot-unassigned-list > div,
+.agot-assigned-list > div {
+  flex-shrink: 0;
+}
+@media (max-width: 1024px) {
+  .agot-manual-teams {
+    grid-auto-rows: clamp(320px, 50dvh, 480px);
+  }
+}
 .agot-two-col > .agot-card {
   margin-bottom: 0;
 }

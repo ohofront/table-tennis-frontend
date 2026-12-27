@@ -877,9 +877,10 @@ export function AgotDraws() {
                   체크를 진행해주세요.
                 </div>
               ) : (
-                <div className="agot-two-col" style={{ marginBottom: 0 }}>
+                <div className="agot-two-col agot-manual-teams">
                   {/* 좌측: 미배정 선수 목록 */}
                   <div
+                    className="agot-unassigned-panel"
                     style={{
                       background: "#ffffff",
                       border: "1px solid #e2e8f0",
@@ -939,15 +940,7 @@ export function AgotDraws() {
                           : "검색 조건에 맞는 미배정 선수가 없습니다."}
                       </div>
                     ) : (
-                      <div
-                        style={{
-                          maxHeight: 300,
-                          overflowY: "auto",
-                          display: "flex",
-                          flexDirection: "column",
-                          gap: 6,
-                        }}
-                      >
+                      <div className="agot-unassigned-list">
                         {filteredUnassignedPlayers.map((player) => {
                           const checked = checkedUnassignedIds.includes(
                             player.memberId,
@@ -1038,13 +1031,7 @@ export function AgotDraws() {
                   </div>
 
                   {/* 우측: 팀별 배정 카드 */}
-                  <div
-                    style={{
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: 10,
-                    }}
-                  >
+                  <div className="agot-assigned-list">
                     {manualTeams.map((teamMemberIds, teamIdx) => {
                       const isActive = activeTeamIndex === teamIdx;
                       const isValidSize = teamMemberIds.length >= 2;
