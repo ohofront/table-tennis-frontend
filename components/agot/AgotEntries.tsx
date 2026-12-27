@@ -1,10 +1,11 @@
 "use client";
+import { SelectAll } from "@/components/common/SelectAll";
 import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Plus, X } from "lucide-react";
 import { useList } from "@/hooks/useApi";
 import { ApiError, api, json } from "@/lib/api";
-import { useActiveTournament } from "@/store/agot";
+import { useActiveTournament, useAgotStore } from "@/store/agot";
 import {
   EVENT_CRITERIA,
   findCriterionByName,
@@ -121,23 +122,22 @@ export function AgotEntries() {
 
   const activeCriterion = findCriterionByName(activeCompetition?.name);
 
-  async function handleAddCompetition(e: React.FormEvent) {
-    e.preventDefault();
+  async function createAndSelectCompetition(
+    criterion: EventCriteriaResponse,
+  ): Promise<boolean> {
     if (!activeTournament) {
       setError("먼저 대회를 등록하고 선택해주세요.");
-      return;
+      return false;
     }
     if (!isAdmin) {
       setError("관리자(ADMIN) 로그인 후 운영 종목을 추가할 수 있습니다.");
-      return;
+      return false;
     }
-    const criterion =
-      criteriaList.find((c) => c.criteriaId === selectedCriterionId) ??
-      criteriaList[0];
 
     setBusy(true);
     setError("");
     setFeedback("");
+    const competitionsKey = `/tournaments/${activeTournament.year}/${activeTournament.tournamentId}/competitions?size=100`;
     try {
       const created = await api<{
         id?: number | string;
@@ -154,15 +154,47 @@ export function AgotEntries() {
         }),
       );
       await queryClient.invalidateQueries();
+      await queryClient.refetchQueries({ queryKey: [competitionsKey] });
       const newId = created?.competitionId ?? created?.id;
       if (newId) selectCompetition(String(newId));
-      setFeedback(`'${criterion.name}' 종목이 추가되었습니다.`);
-      setIsAddEventOpen(false);
+      setFeedback(`'${criterion.name}' 종목이 추가되어 선택되었습니다.`);
+      return true;
     } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        const existing = competitions.find(
+          (c) => c.name.trim() === criterion.name.trim(),
+        );
+        if (existing) {
+          selectCompetition(existing.competitionId);
+          return true;
+        }
+      }
       setError((err as Error).message || "운영 종목 추가에 실패했습니다.");
+      return false;
     } finally {
       setBusy(false);
     }
+  }
+
+  async function handleAddCompetition(e: React.FormEvent) {
+    e.preventDefault();
+    const criterion =
+      criteriaList.find((c) => c.criteriaId === selectedCriterionId) ??
+      criteriaList[0];
+    if (!criterion) {
+      setError("선택할 수 있는 종목 기준이 없습니다.");
+      return;
+    }
+    const ok = await createAndSelectCompetition(criterion);
+    if (ok) {
+      setIsAddEventOpen(false);
+    }
+  }
+
+  async function handleSelectCriterionFromBar(criteriaId: number) {
+    const criterion = criteriaList.find((c) => c.criteriaId === criteriaId);
+    if (!criterion) return;
+    await createAndSelectCompetition(criterion);
   }
 
   async function handleDeleteCompetition() {
@@ -180,6 +212,9 @@ export function AgotEntries() {
         `/competitions/${activeCompetition.competitionId}`,
         json("DELETE"),
       );
+      useAgotStore
+        .getState()
+        .clearManualTeamDraft(activeCompetition.competitionId);
       await queryClient.invalidateQueries();
       setFeedback(`'${activeCompetition.name}' 종목이 삭제되었습니다.`);
     } catch (err) {
@@ -299,20 +334,47 @@ export function AgotEntries() {
     }
   }
 
-  async function handleToggleAttendance(entry: EntryResponse) {
-    if (!activeCompetition || !isAdmin) return;
+  async function updateAttendance(targets: EntryResponse[], attended: boolean) {
+    if (!activeCompetition || !isAdmin || busy) return;
+    const changes = targets.filter((entry) => entry.attended !== attended);
+    if (!changes.length) return;
+    setBusy(true);
     setError("");
+    setFeedback("");
     try {
-      await api(
-        `/competitions/${activeCompetition.competitionId}/entries/${entry.entryId}`,
-        json("PATCH", { attended: !entry.attended }),
-      );
-      await queryClient.invalidateQueries({ queryKey: [entriesPath] });
+      let failed = 0;
+      for (let i = 0; i < changes.length; i += 4) {
+        const results = await Promise.allSettled(
+          changes.slice(i, i + 4).map((entry) =>
+            api(
+              `/competitions/${activeCompetition.competitionId}/entries/${entry.entryId}`,
+              json("PATCH", { attended }),
+            ),
+          ),
+        );
+        failed += results.filter((r) => r.status === "rejected").length;
+      }
+      if (failed) {
+        setError(`출석 변경 ${changes.length}건 중 ${failed}건이 실패했습니다. 명단을 확인해주세요.`);
+      }
+      const entriesPrefix = `/competitions/${activeCompetition.competitionId}/entries`;
+      await queryClient.invalidateQueries({
+        predicate: (query) => {
+          const firstKey = query.queryKey[0];
+          return (
+            typeof firstKey === "string" &&
+            (firstKey === entriesPrefix ||
+              firstKey.startsWith(`${entriesPrefix}?`))
+          );
+        },
+      });
       await queryClient.invalidateQueries({
         queryKey: [`/competitions/${activeCompetition.competitionId}/draw`],
       });
     } catch (err) {
       setError((err as Error).message || "출석 상태 변경에 실패했습니다.");
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -422,6 +484,11 @@ export function AgotEntries() {
           competitions={competitions}
           activeCompetition={activeCompetition}
           onSelectCompetition={selectCompetition}
+          availableCriteria={criteriaList}
+          onSelectCriterion={(criteriaId) =>
+            void handleSelectCriterionFromBar(criteriaId)
+          }
+          competitionSelectDisabled={busy || !activeTournament}
         >
           {activeCompetition && (
             <>
@@ -432,7 +499,7 @@ export function AgotEntries() {
                 {isTeamCompetition && (
                   <div style={{ marginTop: 4, fontWeight: 600 }}>
                     {hasIndividualEntries
-                      ? "단체전 개인 선등록 모드: 출석 체크 후 [조 편성 및 대진표] 화면에서 4~5명 자동 편성 또는 수동 팀 편성이 가능합니다."
+                      ? "단체전 개인 선등록 모드: 출석 체크 후 [조 편성 및 대진표] 화면에서 자동 팀 편성 또는 수동 팀 편성이 가능합니다."
                       : hasManualTeamEntries
                         ? "단체전 수동 팀 모드: 2명 이상 묶어 등록한 수동 팀으로 대진표가 생성됩니다. (개인 선등록과 혼합 불가)"
                         : "단체전은 1명 단위 개인 선등록(권장) 또는 2명 이상 수동 팀 등록 중 한 가지 방식으로 운영할 수 있습니다."}
@@ -526,7 +593,15 @@ export function AgotEntries() {
                     <th>부수</th>
                     <th>소속</th>
                     <th>자격 확인</th>
-                    <th>출석</th>
+                    <th>
+                      <SelectAll
+                        label="출석"
+                        ids={entries.map((e) => e.entryId)}
+                        selected={entries.filter((e) => e.attended).map((e) => e.entryId)}
+                        disabled={!isAdmin || busy}
+                        onChange={(ids) => void updateAttendance(entries, ids.length > 0)}
+                      />
+                    </th>
                     <th>관리</th>
                   </tr>
                 </thead>
@@ -588,13 +663,13 @@ export function AgotEntries() {
                             <input
                               type="checkbox"
                               checked={entry.attended}
-                              disabled={!isAdmin}
+                              disabled={!isAdmin || busy}
                               style={{
                                 width: 15,
                                 height: 15,
                                 accentColor: "#0f766e",
                               }}
-                              onChange={() => void handleToggleAttendance(entry)}
+                              onChange={() => void updateAttendance([entry], !entry.attended)}
                             />
                             <span>출석</span>
                           </label>
@@ -840,7 +915,14 @@ export function AgotEntries() {
                     <table className="agot-table">
                       <thead>
                         <tr>
-                          <th>선택</th>
+                          <th>
+                            <SelectAll
+                              preserveHidden
+                              ids={candidateMembers.map((m) => m.memberId)}
+                              selected={selectedMemberIds}
+                              onChange={setSelectedMemberIds}
+                            />
+                          </th>
                           <th>이름</th>
                           <th>성별</th>
                           <th>관내부수</th>
@@ -857,6 +939,7 @@ export function AgotEntries() {
                               <td>
                                 <input
                                   type="checkbox"
+                                  aria-label={m.name + " 선택"}
                                   checked={checked}
                                   style={{
                                     width: 16,

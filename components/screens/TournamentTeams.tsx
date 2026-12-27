@@ -1,4 +1,5 @@
 "use client";
+import { SelectAll } from "@/components/common/SelectAll";
 
 import { useState } from "react";
 import Link from "next/link";
@@ -381,6 +382,13 @@ function ApplyTeamModal({
               </div>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-48 overflow-y-auto p-2 border border-stone-200 rounded">
+                <div className="col-span-full">
+                  <SelectAll
+                    ids={teamMembers.map((m) => Number(m.userId))}
+                    selected={selectedRosterIds}
+                    onChange={setSelectedRosterIds}
+                  />
+                </div>
                 {teamMembers.map((m) => {
                   const uid = Number(m.userId);
                   const isChecked = selectedRosterIds.includes(uid);

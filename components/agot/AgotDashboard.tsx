@@ -86,7 +86,7 @@ export function AgotDashboard() {
             <>
               <div>
                 <div className="agot-hero-eyebrow">현재 선택 대회</div>
-                <h2>{summary?.tournamentName || activeTournament.name}</h2>
+                <h2><Link href="/tournaments">{summary?.tournamentName || activeTournament.name}</Link></h2>
                 <div className="agot-hero-sub">
                   {[
                     summary?.startDate || activeTournament.startDate,
@@ -128,7 +128,7 @@ export function AgotDashboard() {
 
         {/* 상단 요약 카드 4개 */}
         <div className="agot-stat-grid">
-          <div className="agot-stat-card">
+          <Link href="/players" className="agot-stat-card">
             <div className="agot-stat-top">
               <span>등록 회원</span>
               <span className="agot-stat-icon">
@@ -137,9 +137,9 @@ export function AgotDashboard() {
             </div>
             <div className="agot-stat-value">{memberCount}명</div>
             <div className="agot-stat-sub">전체 회원 및 선수</div>
-          </div>
+          </Link>
 
-          <div className="agot-stat-card">
+          <Link href="/entries" className="agot-stat-card">
             <div className="agot-stat-top">
               <span>대회 참가</span>
               <span className="agot-stat-icon">
@@ -148,9 +148,9 @@ export function AgotDashboard() {
             </div>
             <div className="agot-stat-value">{entryCount}팀</div>
             <div className="agot-stat-sub">{competitionCount}개 종목</div>
-          </div>
+          </Link>
 
-          <div className="agot-stat-card">
+          <Link href="/match-records" className="agot-stat-card">
             <div className="agot-stat-top">
               <span>경기 완료</span>
               <span className="agot-stat-icon">
@@ -161,9 +161,9 @@ export function AgotDashboard() {
               {completedMatches} / {totalMatches}
             </div>
             <div className="agot-stat-sub">등록된 경기 기준</div>
-          </div>
+          </Link>
 
-          <div className="agot-stat-card">
+          <Link href="/match-records" className="agot-stat-card">
             <div className="agot-stat-top">
               <span>진행률</span>
               <span className="agot-stat-icon">
@@ -172,14 +172,14 @@ export function AgotDashboard() {
             </div>
             <div className="agot-stat-value">{progressRate}%</div>
             <div className="agot-stat-sub">전체 경기 완료율</div>
-          </div>
+          </Link>
         </div>
 
         {/* 중앙 2열: 종목별 운영 현황 & 운영 진행 현황 */}
         <div className="agot-two-col">
           <section className="agot-card">
             <div className="agot-card-header">
-              <h2>종목별 운영 현황</h2>
+              <h2><Link href="/entries">종목별 운영 현황</Link></h2>
               <Link href="/entries" className="agot-btn sm">
                 종목 관리
               </Link>
@@ -264,7 +264,7 @@ export function AgotDashboard() {
 
           <section className="agot-card">
             <div className="agot-card-header">
-              <h2>운영 진행 현황</h2>
+              <h2><Link href="/match-records">운영 진행 현황</Link></h2>
             </div>
             <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
               <span>전체 경기 진행률</span>
@@ -277,22 +277,22 @@ export function AgotDashboard() {
               />
             </div>
             <div className="agot-kv-list">
-              <div className="agot-kv-row">
+              <Link href="/players" className="agot-kv-row">
                 <span>회원 등록</span>
                 <strong>{pipeline.memberRegistered}건</strong>
-              </div>
-              <div className="agot-kv-row">
+              </Link>
+              <Link href="/entries" className="agot-kv-row">
                 <span>종목별 참가 등록</span>
                 <strong>{pipeline.entriesRegistered}건</strong>
-              </div>
-              <div className="agot-kv-row">
+              </Link>
+              <Link href="/draws" className="agot-kv-row">
                 <span>대진표 생성</span>
                 <strong>{pipeline.drawsGenerated}건</strong>
-              </div>
-              <div className="agot-kv-row">
+              </Link>
+              <Link href="/match-records" className="agot-kv-row">
                 <span>결과 등록 완료</span>
                 <strong>{pipeline.resultsCompleted}건</strong>
-              </div>
+              </Link>
             </div>
           </section>
         </div>

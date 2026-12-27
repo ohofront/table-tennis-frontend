@@ -1,6 +1,7 @@
 "use client";
-import type { ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import type {
+  EventCriteriaResponse,
   NormalizedAgotCompetition,
   NormalizedAgotTournament,
 } from "@/lib/agotData";
@@ -12,8 +13,13 @@ interface BarProps {
   competitions: NormalizedAgotCompetition[];
   activeCompetition: NormalizedAgotCompetition | null;
   onSelectCompetition: (competitionId: string) => void;
+  availableCriteria?: EventCriteriaResponse[];
+  onSelectCriterion?: (criteriaId: number) => void;
+  competitionSelectDisabled?: boolean;
   children?: ReactNode;
 }
+
+const CRITERIA_OPTION_PREFIX = "criteria:";
 
 export function TournamentCompetitionBar({
   tournaments,
@@ -22,8 +28,27 @@ export function TournamentCompetitionBar({
   competitions,
   activeCompetition,
   onSelectCompetition,
+  availableCriteria,
+  onSelectCriterion,
+  competitionSelectDisabled = false,
   children,
 }: BarProps) {
+  const showCriteriaOptions = Boolean(availableCriteria && onSelectCriterion);
+
+  const unregisteredCriteria = useMemo(() => {
+    if (!showCriteriaOptions || !availableCriteria) return [];
+    const existingNames = new Set(
+      competitions.map((c) => c.name.trim()).filter(Boolean),
+    );
+    return availableCriteria.filter(
+      (cr) => !existingNames.has(cr.name.trim()),
+    );
+  }, [showCriteriaOptions, availableCriteria, competitions]);
+
+  const hasAnyCompetitionOption = showCriteriaOptions
+    ? competitions.length > 0 || unregisteredCriteria.length > 0
+    : competitions.length > 0;
+
   return (
     <section className="agot-card">
       <div className="agot-card-header">
@@ -54,11 +79,52 @@ export function TournamentCompetitionBar({
           <select
             id="agot-competition-select"
             value={activeCompetition?.competitionId ?? ""}
-            onChange={(e) => onSelectCompetition(e.target.value)}
-            disabled={!competitions.length}
+            onChange={(e) => {
+              const val = e.target.value;
+              if (val.startsWith(CRITERIA_OPTION_PREFIX)) {
+                const id = Number(val.slice(CRITERIA_OPTION_PREFIX.length));
+                if (Number.isFinite(id) && id > 0) {
+                  onSelectCriterion?.(id);
+                }
+                return;
+              }
+              if (val) {
+                onSelectCompetition(val);
+              }
+            }}
+            disabled={competitionSelectDisabled || !hasAnyCompetitionOption}
           >
-            {!competitions.length ? (
+            {!hasAnyCompetitionOption ? (
               <option value="">등록된 운영 종목이 없습니다</option>
+            ) : showCriteriaOptions ? (
+              <>
+                {competitions.length === 0 && unregisteredCriteria.length > 0 && (
+                  <option value="" disabled>
+                    종목을 선택하세요
+                  </option>
+                )}
+                {competitions.length > 0 && (
+                  <optgroup label="현재 대회 등록 종목">
+                    {competitions.map((c) => (
+                      <option key={c.competitionId} value={c.competitionId}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {unregisteredCriteria.length > 0 && (
+                  <optgroup label="종목 및 참가 기준 (선택 시 대회에 추가)">
+                    {unregisteredCriteria.map((cr) => (
+                      <option
+                        key={`${CRITERIA_OPTION_PREFIX}${cr.criteriaId}`}
+                        value={`${CRITERIA_OPTION_PREFIX}${cr.criteriaId}`}
+                      >
+                        {cr.categoryLabel} · {cr.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+              </>
             ) : (
               competitions.map((c) => (
                 <option key={c.competitionId} value={c.competitionId}>
