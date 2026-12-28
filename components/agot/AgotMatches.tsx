@@ -33,7 +33,10 @@ import { QueryState } from "@/components/common/QueryState";
 import { Modal } from "@/components/common/Modal";
 import { useAuth } from "@/store/auth";
 
-function resultSideLabel(name: string) {
+function resultSideLabel(name: string, isTeam = false) {
+  if (isTeam) {
+    return name.replace(/\s*\(.*\)\s*$/, "").trim() || name;
+  }
   return name.replace(/(팀)\s*\(.*\)\s*$/, "$1");
 }
 
@@ -315,7 +318,7 @@ export function AgotMatches() {
         m.sideAName,
         m.status === "COMPLETED" ? `${m.sideASets} : ${m.sideBSets}` : "-",
         m.sideBName,
-        m.winnerName,
+        resultSideLabel(m.winnerName, activeCompetition?.isTeam),
         m.status === "COMPLETED" ? "완료" : "대기",
       ]),
     );
@@ -493,7 +496,12 @@ export function AgotMatches() {
                         <td>
                           <strong>{m.sideBName}</strong>
                         </td>
-                        <td>{m.winnerName}</td>
+                        <td>
+                          {resultSideLabel(
+                            m.winnerName,
+                            activeCompetition?.isTeam,
+                          )}
+                        </td>
                         <td>
                           <span
                             className={`agot-pill ${isDone ? "teal" : "amber"}`}
@@ -625,7 +633,11 @@ export function AgotMatches() {
             <div className="agot-select-grid" style={{ marginTop: 14 }}>
               <div className="field">
                 <label htmlFor="res-a-wins">
-                  {resultSideLabel(editingMatch.sideAName)} 세트 승수 *
+                  {resultSideLabel(
+                    editingMatch.sideAName,
+                    activeCompetition?.isTeam,
+                  )}{" "}
+                  세트 승수 *
                 </label>
                 <input
                   id="res-a-wins"
@@ -639,7 +651,11 @@ export function AgotMatches() {
               </div>
               <div className="field">
                 <label htmlFor="res-b-wins">
-                  {resultSideLabel(editingMatch.sideBName)} 세트 승수 *
+                  {resultSideLabel(
+                    editingMatch.sideBName,
+                    activeCompetition?.isTeam,
+                  )}{" "}
+                  세트 승수 *
                 </label>
                 <input
                   id="res-b-wins"
