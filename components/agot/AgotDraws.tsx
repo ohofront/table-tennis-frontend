@@ -1403,45 +1403,134 @@ export function AgotDraws() {
             <div className="agot-card-header">
               <h2>본선 토너먼트 대진</h2>
             </div>
-            <div className="bracket" style={{ padding: "8px 4px" }}>
-              {knockout.map((round) => (
-                <div className="bracket-round" key={round.round}>
-                  <h3
-                    style={{ fontSize: 13, fontWeight: 800, color: "#0f766e" }}
-                  >
-                    {round.roundLabel || `${round.round}라운드`}
-                  </h3>
-                  {round.matches.map((m) => {
-                    const raw = m as unknown as Record<string, unknown>;
-                    return (
-                      <div
-                        className="bracket-match"
-                        key={String(m.matchId ?? raw.matchCode)}
-                      >
-                        <small style={{ color: "#64748b", fontWeight: 700 }}>
-                          {String(raw.matchCode ?? "")}
-                        </small>
-                        <span
-                          style={{
-                            wordBreak: "keep-all",
-                            lineHeight: 1.35,
-                          }}
-                        >
-                          <strong>{String(raw.sideAName ?? "미정")}</strong>
-                        </span>
-                        <span
-                          style={{
-                            wordBreak: "keep-all",
-                            lineHeight: 1.35,
-                          }}
-                        >
-                          <strong>{String(raw.sideBName ?? "미정")}</strong>
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              ))}
+            <div
+              className="agot-bracket"
+              role="region"
+              aria-label="본선 토너먼트 대진표"
+            >
+              {knockout.map((round, roundIdx) => {
+                const prevRound = roundIdx > 0 ? knockout[roundIdx - 1] : null;
+                const nextRound =
+                  roundIdx < knockout.length - 1 ? knockout[roundIdx + 1] : null;
+                const isFinalRound =
+                  roundIdx === knockout.length - 1 && round.matches.length === 1;
+                const pairsIntoNext =
+                  Boolean(nextRound) &&
+                  nextRound!.matches.length * 2 === round.matches.length;
+                const straightIntoNext =
+                  Boolean(nextRound) &&
+                  nextRound!.matches.length === round.matches.length;
+                const hasIncomingFromPrev =
+                  Boolean(prevRound) &&
+                  (prevRound!.matches.length === round.matches.length * 2 ||
+                    prevRound!.matches.length === round.matches.length);
+
+                return (
+                  <div className="agot-bracket-round" key={round.round}>
+                    <div
+                      className={`agot-bracket-round-header${isFinalRound ? " is-final" : ""}`}
+                    >
+                      <span>{round.roundLabel || `${round.round}라운드`}</span>
+                      <span className="agot-bracket-round-count">
+                        {round.matches.length}경기
+                      </span>
+                    </div>
+                    <div
+                      className="agot-bracket-round-body"
+                      style={{
+                        gridTemplateRows: `repeat(${Math.max(round.matches.length, 1)}, 1fr)`,
+                      }}
+                    >
+                      {round.matches.map((m, matchIdx) => {
+                        const raw = m as unknown as Record<string, unknown>;
+                        const sideAName =
+                          String(raw.sideAName ?? "미정") || "미정";
+                        const sideBName =
+                          String(raw.sideBName ?? "미정") || "미정";
+                        const sideAEmpty = sideAName === "미정";
+                        const sideBEmpty = sideBName === "미정";
+                        const winnerSide =
+                          raw.winnerSide === "A" || raw.winnerSide === "B"
+                            ? raw.winnerSide
+                            : null;
+                        const hasScore =
+                          typeof raw.sideASets === "number" &&
+                          typeof raw.sideBSets === "number" &&
+                          (raw.status === "COMPLETED" ||
+                            raw.status === "IN_PROGRESS" ||
+                            raw.sideASets > 0 ||
+                            raw.sideBSets > 0);
+                        const sideAScore = hasScore
+                          ? Number(raw.sideASets)
+                          : null;
+                        const sideBScore = hasScore
+                          ? Number(raw.sideBSets)
+                          : null;
+
+                        const slotClasses = ["agot-bracket-slot"];
+                        if (hasIncomingFromPrev) {
+                          slotClasses.push("has-incoming");
+                        }
+                        if (pairsIntoNext) {
+                          slotClasses.push(
+                            matchIdx % 2 === 0
+                              ? "is-pair-top"
+                              : "is-pair-bottom",
+                          );
+                        } else if (straightIntoNext) {
+                          slotClasses.push("is-straight-out");
+                        }
+
+                        return (
+                          <div
+                            className={slotClasses.join(" ")}
+                            key={String(
+                              m.matchId ?? raw.matchCode ?? matchIdx,
+                            )}
+                          >
+                            <div
+                              className={`agot-bracket-match${isFinalRound ? " is-final" : ""}`}
+                            >
+                              <div className="agot-bracket-match-head">
+                                <span>{String(raw.matchCode ?? "")}</span>
+                                {isFinalRound && (
+                                  <span className="agot-bracket-final-badge">
+                                    결승전
+                                  </span>
+                                )}
+                              </div>
+                              <div
+                                className={`agot-bracket-team${sideAEmpty ? " is-tbd" : ""}${winnerSide === "A" ? " is-winner" : ""}`}
+                              >
+                                <span className="agot-bracket-team-name">
+                                  {sideAName}
+                                </span>
+                                {sideAScore !== null && (
+                                  <span className="agot-bracket-team-score">
+                                    {sideAScore}
+                                  </span>
+                                )}
+                              </div>
+                              <div
+                                className={`agot-bracket-team${sideBEmpty ? " is-tbd" : ""}${winnerSide === "B" ? " is-winner" : ""}`}
+                              >
+                                <span className="agot-bracket-team-name">
+                                  {sideBName}
+                                </span>
+                                {sideBScore !== null && (
+                                  <span className="agot-bracket-team-score">
+                                    {sideBScore}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </section>
         )}
