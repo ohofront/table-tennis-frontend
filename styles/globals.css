@@ -1641,6 +1641,30 @@ body:has(.agot-shell) {
   padding: 22px 14px 18px;
   overflow-y: auto;
 }
+.agot-sidebar-header {
+  display: block;
+}
+.agot-menu-toggle {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: #ffffff;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.agot-menu-toggle:hover {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.24);
+}
+.agot-mobile-backdrop {
+  display: none;
+}
 
 .agot-brand {
   color: #ffffff;
@@ -2339,18 +2363,73 @@ body:has(.agot-shell) {
 }
 
 @media (max-width: 767px) {
+  .agot-mobile-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 35;
+    background: rgba(15, 23, 42, 0.45);
+  }
   .agot-sidebar {
+    position: sticky;
+    top: 0;
+    z-index: 40;
     width: 100%;
-    padding: 14px 16px 10px;
+    padding: 0;
+    overflow: visible;
+    border-right: 0;
+    border-bottom: 1px solid #16334a;
   }
-  .agot-nav {
-    flex-direction: row;
-    overflow-x: auto;
+  .agot-sidebar-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 16px;
+  }
+  .agot-brand {
+    padding: 0;
+    border-bottom: 0;
+  }
+  .agot-menu-toggle {
+    display: inline-flex;
+  }
+  .agot-sidebar .agot-nav {
+    display: none;
+    margin-top: 0;
+    overflow: visible;
+  }
+  .agot-sidebar.is-menu-open .agot-nav {
+    display: flex;
+    flex-direction: column;
     gap: 6px;
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    background: var(--agot-navy);
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    border-bottom: 1px solid #16334a;
+    padding: 10px 14px 16px;
+    max-height: calc(100dvh - 60px);
+    overflow-y: auto;
+    box-shadow: 0 12px 28px rgba(15, 23, 42, 0.35);
   }
-  .agot-nav-group {
-    flex-direction: row;
-    gap: 4px;
+  .agot-sidebar.is-menu-open .agot-nav-group {
+    flex-direction: column;
+    gap: 2px;
+  }
+  .agot-sidebar.is-menu-open .agot-nav-label {
+    display: block;
+    margin: 10px 10px 4px;
+  }
+  .agot-sidebar.is-menu-open .agot-nav-group:first-child .agot-nav-label {
+    margin-top: 2px;
+  }
+  .agot-sidebar.is-menu-open .agot-nav-item {
+    padding: 11px 13px;
+    font-size: 13.5px;
+    gap: 11px;
   }
   .agot-main-shell {
     margin-left: 0;

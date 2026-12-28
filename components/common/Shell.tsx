@@ -12,6 +12,7 @@ import {
   LayoutDashboard,
   ListChecks,
   LogOut,
+  Menu,
   Network,
   PlayCircle,
   Trophy,
@@ -157,10 +158,24 @@ export function Shell({ children }: { children: React.ReactNode }) {
 
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const isAdmin = session?.user?.role === "ADMIN";
   const currentBreadcrumb = resolveBreadcrumb(path);
   const recentKey = "agot_recent_v1:" + (session?.user.userId ?? "guest");
+
+  useEffect(() => {
+    setMobileMenuOpen(false);
+  }, [path]);
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") setMobileMenuOpen(false);
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [mobileMenuOpen]);
 
   async function logout() {
     setBusy(true);
@@ -180,18 +195,49 @@ export function Shell({ children }: { children: React.ReactNode }) {
 
   return (
       <div className="app-shell agot-shell">
-        <aside className="sidebar agot-sidebar">
-          <Link href="/" className="brand agot-brand">
-          <span className="agot-logo-circle" aria-hidden="true">
-            <span className="agot-paddle" />
-          </span>
-            <span>
-            AGOT
-            <small>PING PONG · 대회관리</small>
-          </span>
-          </Link>
+        {mobileMenuOpen && (
+          <div
+            className="agot-mobile-backdrop"
+            aria-hidden="true"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+        )}
 
-          <nav aria-label="주 메뉴" className="agot-nav">
+        <aside
+          className={
+            mobileMenuOpen
+              ? "sidebar agot-sidebar is-menu-open"
+              : "sidebar agot-sidebar"
+          }
+        >
+          <div className="agot-sidebar-header">
+            <Link
+              href="/"
+              className="brand agot-brand"
+              onClick={() => setMobileMenuOpen(false)}
+            >
+              <span className="agot-logo-circle" aria-hidden="true">
+                <span className="agot-paddle" />
+              </span>
+              <span>
+                AGOT
+                <small>PING PONG · 대회관리</small>
+              </span>
+            </Link>
+
+            <button
+              type="button"
+              className="agot-menu-toggle"
+              aria-label={mobileMenuOpen ? "메뉴 닫기" : "메뉴 열기"}
+              aria-expanded={mobileMenuOpen}
+              aria-controls="agot-mobile-nav"
+              onClick={() => setMobileMenuOpen((prev) => !prev)}
+            >
+              {mobileMenuOpen ? <X size={22} /> : <Menu size={22} />}
+            </button>
+          </div>
+
+          <nav id="agot-mobile-nav" aria-label="주 메뉴" className="agot-nav">
             {navGroups.map(({ group, items }) => {
               const visibleItems = items.filter(
                   (item) => !("adminOnly" in item) || !item.adminOnly || isAdmin,
@@ -212,6 +258,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
                           <Link
                               key={href}
                               href={href}
+                              onClick={() => setMobileMenuOpen(false)}
                               className={
                                 isActive
                                     ? "nav-item agot-nav-item active"
