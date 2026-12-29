@@ -1049,6 +1049,43 @@ td small {
   border: 1px solid var(--line);
   border-radius: 5px;
 }
+.agot-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.agot-pagination-info {
+  font-size: 13px;
+  color: var(--muted);
+}
+.agot-pagination-info strong {
+  color: var(--ink);
+}
+.agot-pagination-pages {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.agot-pagination-ellipsis {
+  padding: 0 4px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.agot-pagination-size select {
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+  cursor: pointer;
+}
 .profile {
   display: flex;
   align-items: center;
