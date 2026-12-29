@@ -1,10 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
   normalizeAgotMatch,
+  type DrawKnockoutRound,
+  type DrawResponse,
+  type EntryResponse,
   type GroupStanding,
   type NormalizedAgotMatch,
 } from "@/lib/agotData";
-import { applyHeadToHeadTieBreaker } from "@/lib/standings";
+import {
+  applyHeadToHeadTieBreaker,
+  buildCompetitionParticipants,
+  deriveKnockoutAwards,
+} from "@/lib/standings";
 import type { Match } from "@/lib/types";
 
 function makeGroupMatch(params: {
@@ -318,5 +325,290 @@ describe("applyHeadToHeadTieBreaker", () => {
       { rank: 3, id: 102 },
       { rank: 4, id: 101 },
     ]);
+  });
+});
+
+function makeKnockoutMatch(params: {
+  id: number;
+  matchCode: string;
+  roundLabel: string;
+  sideAEntryId: number;
+  sideBEntryId: number;
+  sideAName: string;
+  sideBName: string;
+  sideASets: number;
+  sideBSets: number;
+  winnerSide?: "SIDE_A" | "SIDE_B" | "A" | "B";
+  status?: "COMPLETED" | "SCHEDULED" | "WALKOVER";
+}): Match {
+  return {
+    matchId: params.id,
+    matchCode: params.matchCode,
+    stage: "KNOCKOUT",
+    roundLabel: params.roundLabel,
+    sideAEntryId: params.sideAEntryId,
+    sideBEntryId: params.sideBEntryId,
+    sideAName: params.sideAName,
+    sideBName: params.sideBName,
+    sideASets: params.sideASets,
+    sideBSets: params.sideBSets,
+    winnerSide: params.winnerSide,
+    status: params.status ?? "COMPLETED",
+    isBye: "N",
+  } as unknown as Match;
+}
+
+describe("deriveKnockoutAwards", () => {
+  it("derives 1st, 2nd, and joint 3rd place teams from completed 8강/4강/결승 results", () => {
+    const knockout: DrawKnockoutRound[] = [
+      {
+        round: 1,
+        roundLabel: "8강",
+        matches: [
+          makeKnockoutMatch({
+            id: 1,
+            matchCode: "T-01",
+            roundLabel: "8강",
+            sideAEntryId: 7,
+            sideBEntryId: 2,
+            sideAName: "7팀 (김승실 / 윤진용 / 신순희 / 오대진 / 김옥형)",
+            sideBName: "2팀 (한경구 / 강희준 / 정영옥 / 이지윤)",
+            sideASets: 5,
+            sideBSets: 2,
+            winnerSide: "SIDE_A",
+          }),
+          makeKnockoutMatch({
+            id: 2,
+            matchCode: "T-02",
+            roundLabel: "8강",
+            sideAEntryId: 4,
+            sideBEntryId: 1,
+            sideAName: "4팀 (나신철 / 김현아 / 이용희 / 이지원)",
+            sideBName: "1팀 (오우근 / 윤미자 / 황미정 / 조성철)",
+            sideASets: 3,
+            sideBSets: 4,
+            winnerSide: "SIDE_B",
+          }),
+          makeKnockoutMatch({
+            id: 3,
+            matchCode: "T-03",
+            roundLabel: "8강",
+            sideAEntryId: 6,
+            sideBEntryId: 13,
+            sideAName: "6팀 (배찬석 / 정찬희 / 정설 / 박유태)",
+            sideBName: "13팀 (박남용 / 배석민 / 유병천 / 임영주)",
+            sideASets: 4,
+            sideBSets: 3,
+            winnerSide: "SIDE_A",
+          }),
+          makeKnockoutMatch({
+            id: 4,
+            matchCode: "T-04",
+            roundLabel: "8강",
+            sideAEntryId: 9,
+            sideBEntryId: 8,
+            sideAName: "9팀 (선상국 / 서미영 / 이태구 / 박승현 / 조창갑)",
+            sideBName: "8팀 (강현우 / 김미혜 / 이미순 / 김종일)",
+            sideASets: 4,
+            sideBSets: 3,
+            winnerSide: "SIDE_A",
+          }),
+        ],
+      },
+      {
+        round: 2,
+        roundLabel: "4강",
+        matches: [
+          makeKnockoutMatch({
+            id: 5,
+            matchCode: "T-05",
+            roundLabel: "4강",
+            sideAEntryId: 7,
+            sideBEntryId: 1,
+            sideAName: "7팀 (김승실 / 윤진용 / 신순희 / 오대진 / 김옥형)",
+            sideBName: "1팀 (오우근 / 윤미자 / 황미정 / 조성철)",
+            sideASets: 3,
+            sideBSets: 4,
+            winnerSide: "SIDE_B",
+          }),
+          makeKnockoutMatch({
+            id: 6,
+            matchCode: "T-06",
+            roundLabel: "4강",
+            sideAEntryId: 6,
+            sideBEntryId: 9,
+            sideAName: "6팀 (배찬석 / 정찬희 / 정설 / 박유태)",
+            sideBName: "9팀 (선상국 / 서미영 / 이태구 / 박승현 / 조창갑)",
+            sideASets: 3,
+            sideBSets: 4,
+            winnerSide: "SIDE_B",
+          }),
+        ],
+      },
+      {
+        round: 3,
+        roundLabel: "결승",
+        matches: [
+          makeKnockoutMatch({
+            id: 7,
+            matchCode: "T-07",
+            roundLabel: "결승",
+            sideAEntryId: 1,
+            sideBEntryId: 9,
+            sideAName: "1팀 (오우근 / 윤미자 / 황미정 / 조성철)",
+            sideBName: "9팀 (선상국 / 서미영 / 이태구 / 박승현 / 조창갑)",
+            sideASets: 3,
+            sideBSets: 4,
+            winnerSide: "SIDE_B",
+          }),
+        ],
+      },
+    ];
+
+    const awards = deriveKnockoutAwards(knockout);
+    expect(awards.map((a) => ({ place: a.place, entryId: a.entryId, name: a.displayName }))).toEqual([
+      {
+        place: 1,
+        entryId: 9,
+        name: "9팀 (선상국 / 서미영 / 이태구 / 박승현 / 조창갑)",
+      },
+      {
+        place: 2,
+        entryId: 1,
+        name: "1팀 (오우근 / 윤미자 / 황미정 / 조성철)",
+      },
+      {
+        place: 3,
+        entryId: 7,
+        name: "7팀 (김승실 / 윤진용 / 신순희 / 오대진 / 김옥형)",
+      },
+      {
+        place: 3,
+        entryId: 6,
+        name: "6팀 (배찬석 / 정찬희 / 정설 / 박유태)",
+      },
+    ]);
+  });
+
+  it("ignores scheduled matches that have not completed", () => {
+    const knockout: DrawKnockoutRound[] = [
+      {
+        round: 1,
+        roundLabel: "결승",
+        matches: [
+          makeKnockoutMatch({
+            id: 1,
+            matchCode: "T-01",
+            roundLabel: "결승",
+            sideAEntryId: 1,
+            sideBEntryId: 2,
+            sideAName: "1팀",
+            sideBName: "2팀",
+            sideASets: 0,
+            sideBSets: 0,
+            status: "SCHEDULED",
+          }),
+        ],
+      },
+    ];
+
+    expect(deriveKnockoutAwards(knockout)).toEqual([]);
+  });
+});
+
+describe("buildCompetitionParticipants", () => {
+  it("returns only entries participating in the competition draw, excluding unattended or individual pre-registration entries", () => {
+    const draw: DrawResponse = {
+      competitionId: 10,
+      competitionName: "단체전",
+      hasDraw: true,
+      attendedEntryCount: 2,
+      groups: [
+        {
+          groupId: 1,
+          groupName: "A조",
+          entries: [
+            {
+              entryId: 201,
+              entryNo: 1,
+              entryKind: "TEAM",
+              displayName: "1팀 (홍길동 / 김철수)",
+              clubLabel: "성산탁구클럽",
+              members: [],
+              attended: true,
+            },
+            {
+              entryId: 202,
+              entryNo: 2,
+              entryKind: "TEAM",
+              displayName: "2팀 (이영희 / 박민수)",
+              clubLabel: "성산탁구클럽",
+              members: [],
+              attended: true,
+            },
+          ],
+        },
+      ],
+      knockout: [],
+    };
+
+    const allEntries: EntryResponse[] = [
+      {
+        entryId: 101,
+        entryNo: 1,
+        entryKind: "INDIVIDUAL",
+        displayName: "홍길동",
+        clubLabel: "성산탁구클럽",
+        members: [],
+        attended: true,
+      },
+      {
+        entryId: 102,
+        entryNo: 2,
+        entryKind: "INDIVIDUAL",
+        displayName: "불참자",
+        clubLabel: "성산탁구클럽",
+        members: [],
+        attended: false,
+      },
+      ...draw.groups[0].entries,
+    ];
+
+    const participants = buildCompetitionParticipants({
+      draw,
+      entries: allEntries,
+      isTeam: true,
+    });
+
+    expect(participants.map((p) => p.entryId)).toEqual([201, 202]);
+  });
+
+  it("falls back to attended entries when draw does not exist yet", () => {
+    const entries: EntryResponse[] = [
+      {
+        entryId: 1,
+        entryNo: 1,
+        displayName: "출전선수",
+        clubLabel: "A클럽",
+        members: [],
+        attended: true,
+      },
+      {
+        entryId: 2,
+        entryNo: 2,
+        displayName: "미출전선수",
+        clubLabel: "B클럽",
+        members: [],
+        attended: false,
+      },
+    ];
+
+    const participants = buildCompetitionParticipants({
+      draw: null,
+      entries,
+      isTeam: false,
+    });
+
+    expect(participants.map((p) => p.entryId)).toEqual([1]);
   });
 });
