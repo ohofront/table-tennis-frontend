@@ -14,6 +14,7 @@ import { processLoginResponse, type LoginResult } from "@/lib/auth";
 import { useAuth } from "@/store/auth";
 import type { Match, Player, Tournament } from "@/lib/types";
 import { safeNext, date, names } from "@/lib/format";
+import { normalizeAgotTournament } from "@/lib/agotData";
 import { useQueryClient } from "@tanstack/react-query";
 import { ApiError, api, json, queryString } from "@/lib/api";
 export function Login() {
@@ -613,16 +614,19 @@ export function MyPage() {
           empty={!tournaments.data?.length}
           retry={() => tournaments.refetch()}
         >
-          {tournaments.data?.map((t) => (
-            <Link
-              className="match-row"
-              href={`/tournaments/${t.year}/${t.tournamentId}`}
-              key={t.tournamentId}
-            >
-              {t.name}
-              <span>{date(t.startDate)}</span>
-            </Link>
-          ))}
+          {tournaments.data?.map((rawTournament) => {
+            const t = normalizeAgotTournament(rawTournament);
+            return (
+              <Link
+                className="match-row"
+                href={`/tournaments/${t.year}/${t.tournamentId}`}
+                key={t.key}
+              >
+                {t.name}
+                <span>{date(t.startDate)}</span>
+              </Link>
+            );
+          })}
         </QueryState>
       </section>
     </>
