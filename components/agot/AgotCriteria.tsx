@@ -4,8 +4,10 @@ import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { Modal } from "@/components/common/Modal";
+import { AgotPagination } from "@/components/common/AgotPagination";
 import { QueryState } from "@/components/common/QueryState";
 import { useList } from "@/hooks/useApi";
+import { useClientPagination } from "@/hooks/usePagination";
 import { api, json, queryString } from "@/lib/api";
 import {
   COMMON_CRITERIA_RULES,
@@ -100,6 +102,7 @@ export function AgotCriteria() {
   })}`;
   const criteriaQuery = useList<EventCriteriaResponse>(criteriaPath);
   const items = criteriaQuery.data ?? [];
+  const pagination = useClientPagination(items, { resetKey: categoryFilter });
 
   const [modalMode, setModalMode] = useState<"create" | "edit" | null>(null);
   const [editingItem, setEditingItem] = useState<EventCriteriaResponse | null>(
@@ -379,7 +382,7 @@ export function AgotCriteria() {
                   </tr>
                 </thead>
                 <tbody>
-                  {items.map((item) => {
+                  {pagination.pageItems.map((item) => {
                     const isLocal = item.regionScope === "LOCAL";
                     const regionLabel = isLocal ? "관내" : "오픈";
                     return (
@@ -423,6 +426,15 @@ export function AgotCriteria() {
               </table>
             </div>
           )}
+          <AgotPagination
+            page={pagination.page}
+            pageSize={pagination.pageSize}
+            totalItems={pagination.totalItems}
+            totalPages={pagination.totalPages}
+            onPageChange={pagination.setPage}
+            onPageSizeChange={pagination.setPageSize}
+            ariaLabel="종목 및 참가 기준 페이지 이동"
+          />
         </QueryState>
       </section>
 

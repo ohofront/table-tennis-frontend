@@ -4,9 +4,11 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { Plus } from "lucide-react";
 import { QueryState } from "@/components/common/QueryState";
+import { AgotPagination } from "@/components/common/AgotPagination";
 import { useApi } from "@/hooks/useApi";
 import { ApiError, queryString } from "@/lib/api";
 import { useDebounce } from "@/hooks/useDebounce";
+import { useClientPagination } from "@/hooks/usePagination";
 import { useAuth } from "@/store/auth";
 
 interface UserAccountResponse {
@@ -101,7 +103,7 @@ export function AgotUserAccounts() {
 
     const usersPath = `/users${queryString({
         page: 1,
-        size: 20,
+        size: 200,
         sort: "reg_date,desc",
         keyword: debouncedKeyword.trim() || undefined,
     })}`;
@@ -117,6 +119,10 @@ export function AgotUserAccounts() {
         () => normalizeUsers(usersQuery.data),
         [usersQuery.data],
     );
+
+    const pagination = useClientPagination(users, {
+        resetKey: debouncedKeyword.trim(),
+    });
 
     const errorStatus = getApiStatus(usersQuery.error);
 
@@ -259,7 +265,7 @@ export function AgotUserAccounts() {
                                     </tr>
                                     </thead>
                                     <tbody>
-                                    {users.map((user) => (
+                                    {pagination.pageItems.map((user) => (
                                         <tr key={user.userId}>
                                             <td>
                                                 <strong>{user.realName || "-"}</strong>
@@ -282,6 +288,15 @@ export function AgotUserAccounts() {
                                 </table>
                             </div>
                         )}
+                        <AgotPagination
+                            page={pagination.page}
+                            pageSize={pagination.pageSize}
+                            totalItems={pagination.totalItems}
+                            totalPages={pagination.totalPages}
+                            onPageChange={pagination.setPage}
+                            onPageSizeChange={pagination.setPageSize}
+                            ariaLabel="사용자 계정 목록 페이지 이동"
+                        />
                     </QueryState>
                 )}
             </section>

@@ -29,8 +29,10 @@ import {
   type SetPointItem,
 } from "@/lib/agotData";
 import { TournamentCompetitionBar } from "@/components/agot/TournamentCompetitionBar";
+import { AgotPagination } from "@/components/common/AgotPagination";
 import { QueryState } from "@/components/common/QueryState";
 import { Modal } from "@/components/common/Modal";
+import { useClientPagination } from "@/hooks/usePagination";
 import { useAuth } from "@/store/auth";
 
 function resultSideLabel(name: string, isTeam = false) {
@@ -140,6 +142,10 @@ export function AgotMatches() {
       return true;
     });
   }, [allMatches, stageFilter, groupFilter]);
+
+  const pagination = useClientPagination(filteredMatches, {
+    resetKey: `${compId}|${stageFilter}|${groupFilter}`,
+  });
 
   const isLoadingMatches =
     (Boolean(activeTournament) && competitionsQuery.isPending) ||
@@ -535,7 +541,7 @@ export function AgotMatches() {
                       </tr>
                     </thead>
                     <tbody>
-                      {filteredMatches.map((m) => {
+                      {pagination.pageItems.map((m) => {
                         const isDone = m.status === "COMPLETED";
                         return (
                           <tr key={m.matchId}>
@@ -586,6 +592,15 @@ export function AgotMatches() {
                   </table>
                 </div>
               )}
+              <AgotPagination
+                page={pagination.page}
+                pageSize={pagination.pageSize}
+                totalItems={pagination.totalItems}
+                totalPages={pagination.totalPages}
+                onPageChange={pagination.setPage}
+                onPageSizeChange={pagination.setPageSize}
+                ariaLabel="경기 목록 페이지 이동"
+              />
             </section>
           </>
         )}

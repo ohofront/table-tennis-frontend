@@ -5,9 +5,11 @@ import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Download, Plus, Upload } from "lucide-react";
 import { Modal } from "@/components/common/Modal";
+import { AgotPagination } from "@/components/common/AgotPagination";
 import { QueryState } from "@/components/common/QueryState";
 import { useList } from "@/hooks/useApi";
 import { useDebounce } from "@/hooks/useDebounce";
+import { useClientPagination } from "@/hooks/usePagination";
 import { api, json, queryString } from "@/lib/api";
 import {
   DIVISION_OPTIONS,
@@ -74,6 +76,9 @@ export function AgotMembers() {
 
   const membersQuery = useList<MemberResponse>(membersPath);
   const members = membersQuery.data ?? [];
+  const pagination = useClientPagination(members, {
+    resetKey: debouncedKeyword.trim(),
+  });
 
   const [modalMode, setModalMode] = useState<"create" | "edit" | null>(null);
   const [editingMember, setEditingMember] = useState<MemberResponse | null>(
@@ -548,7 +553,7 @@ export function AgotMembers() {
                     </tr>
                     </thead>
                     <tbody>
-                    {members.map((member) => (
+                    {pagination.pageItems.map((member) => (
                         <tr key={member.memberId}>
                           <td>
                             <strong>{member.name}</strong>
@@ -597,6 +602,15 @@ export function AgotMembers() {
                   </table>
                 </div>
             )}
+            <AgotPagination
+                page={pagination.page}
+                pageSize={pagination.pageSize}
+                totalItems={pagination.totalItems}
+                totalPages={pagination.totalPages}
+                onPageChange={pagination.setPage}
+                onPageSizeChange={pagination.setPageSize}
+                ariaLabel="선수 명부 페이지 이동"
+            />
           </QueryState>
         </section>
 

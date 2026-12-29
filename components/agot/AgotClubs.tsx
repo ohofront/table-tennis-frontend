@@ -5,9 +5,10 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, Plus, Upload } from "lucide-react";
 import { ClubFormModal } from "@/components/agot/ClubFormModal";
 import { ClubUploadResultModal } from "@/components/agot/ClubUploadResultModal";
+import { AgotPagination } from "@/components/common/AgotPagination";
 import { QueryState } from "@/components/common/QueryState";
+import { DEFAULT_PAGE_SIZE, type PageSizeOption } from "@/lib/pagination";
 import {
-  CLUB_DEFAULT_PAGE_SIZE,
   CLUB_DEFAULT_SORT,
   deleteClub,
   downloadClubsTemplateCsv,
@@ -26,6 +27,7 @@ export function AgotClubs() {
   const [searchInput, setSearchInput] = useState("");
   const [appliedKeyword, setAppliedKeyword] = useState("");
   const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState<PageSizeOption>(DEFAULT_PAGE_SIZE);
   const [sort] = useState(CLUB_DEFAULT_SORT);
 
   const [modalMode, setModalMode] = useState<"create" | "edit" | null>(null);
@@ -44,13 +46,13 @@ export function AgotClubs() {
   } | null>(null);
 
   const clubsQuery = useQuery({
-    queryKey: ["clubs", appliedKeyword, page, CLUB_DEFAULT_PAGE_SIZE, sort],
+    queryKey: ["clubs", appliedKeyword, page, pageSize, sort],
     queryFn: ({ signal }) =>
       fetchClubs(
         {
           keyword: appliedKeyword || undefined,
           page,
-          size: CLUB_DEFAULT_PAGE_SIZE,
+          size: pageSize,
           sort,
         },
         signal,
@@ -60,7 +62,7 @@ export function AgotClubs() {
   const clubs = clubsQuery.data?.items ?? [];
   const meta = clubsQuery.data?.meta ?? {
     page,
-    size: CLUB_DEFAULT_PAGE_SIZE,
+    size: pageSize,
     total: 0,
   };
   const totalPages = Math.max(1, Math.ceil(meta.total / meta.size));
@@ -373,33 +375,19 @@ export function AgotClubs() {
                 </table>
               </div>
 
-              {totalPages > 1 && (
-                <nav
-                  className="pagination"
-                  aria-label="클럽/동호회/단체 목록 페이지 이동"
-                  style={{ marginTop: 16 }}
-                >
-                  <button
-                    type="button"
-                    disabled={page === 0 || clubsQuery.isFetching}
-                    onClick={() => setPage((prev) => Math.max(0, prev - 1))}
-                  >
-                    이전
-                  </button>
-                  <span>
-                    {page + 1} / {totalPages}
-                  </span>
-                  <button
-                    type="button"
-                    disabled={page + 1 >= totalPages || clubsQuery.isFetching}
-                    onClick={() =>
-                      setPage((prev) => Math.min(totalPages - 1, prev + 1))
-                    }
-                  >
-                    다음
-                  </button>
-                </nav>
-              )}
+              <AgotPagination
+                page={page + 1}
+                pageSize={pageSize}
+                totalItems={meta.total}
+                totalPages={totalPages}
+                disabled={clubsQuery.isFetching}
+                onPageChange={(nextPage) => setPage(Math.max(0, nextPage - 1))}
+                onPageSizeChange={(nextSize) => {
+                  setPageSize(nextSize);
+                  setPage(0);
+                }}
+                ariaLabel="클럽/동호회/단체 목록 페이지 이동"
+              />
             </>
           )}
         </QueryState>

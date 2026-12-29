@@ -7,7 +7,9 @@ import { api, json } from "@/lib/api";
 import { useActiveTournament } from "@/store/agot";
 import type { NormalizedAgotTournament } from "@/lib/agotData";
 import { QueryState } from "@/components/common/QueryState";
+import { AgotPagination } from "@/components/common/AgotPagination";
 import { Modal } from "@/components/common/Modal";
+import { useClientPagination } from "@/hooks/usePagination";
 import { useAuth } from "@/store/auth";
 
 interface TournamentFormState {
@@ -48,6 +50,8 @@ export function AgotTournaments() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [feedback, setFeedback] = useState("");
+
+  const pagination = useClientPagination(tournaments);
 
   useEffect(() => {
     if (searchParams.get("new") === "1") {
@@ -215,7 +219,7 @@ export function AgotTournaments() {
                   </tr>
                 </thead>
                 <tbody>
-                  {tournaments.map((t) => {
+                  {pagination.pageItems.map((t) => {
                     const isSelected = activeTournament?.key === t.key;
                     const placeLabel =
                       [t.region, t.venue !== "-" ? t.venue : ""]
@@ -270,6 +274,15 @@ export function AgotTournaments() {
               </table>
             </div>
           )}
+          <AgotPagination
+            page={pagination.page}
+            pageSize={pagination.pageSize}
+            totalItems={pagination.totalItems}
+            totalPages={pagination.totalPages}
+            onPageChange={pagination.setPage}
+            onPageSizeChange={pagination.setPageSize}
+            ariaLabel="대회 목록 페이지 이동"
+          />
         </section>
       </QueryState>
 

@@ -14,8 +14,10 @@ import {
   type MemberResponse,
 } from "@/lib/agotData";
 import { TournamentCompetitionBar } from "@/components/agot/TournamentCompetitionBar";
+import { AgotPagination } from "@/components/common/AgotPagination";
 import { QueryState } from "@/components/common/QueryState";
 import { Modal } from "@/components/common/Modal";
+import { useClientPagination } from "@/hooks/usePagination";
 import { useAuth } from "@/store/auth";
 
 export function AgotEntries() {
@@ -41,6 +43,7 @@ export function AgotEntries() {
     : "";
   const entriesQuery = useList<EntryResponse>(entriesPath, Boolean(compId));
   const entries = useMemo(() => entriesQuery.data ?? [], [entriesQuery.data]);
+  const pagination = useClientPagination(entries, { resetKey: compId });
 
   const isTeamCompetition = Boolean(activeCompetition?.isTeam);
   const hasIndividualEntries = useMemo(
@@ -606,11 +609,11 @@ export function AgotEntries() {
                   </tr>
                 </thead>
                 <tbody>
-                  {entries.map((entry, index) => {
+                  {pagination.pageItems.map((entry, index) => {
                     const isWarning = entry.eligibilityStatus === "WARNING";
                     return (
                       <tr key={entry.entryId}>
-                        <td>{entry.entryNo || index + 1}</td>
+                        <td>{entry.entryNo || pagination.startIndex + index + 1}</td>
                         <td>
                           <div
                             style={{
@@ -690,6 +693,17 @@ export function AgotEntries() {
                 </tbody>
               </table>
             </div>
+          )}
+          {activeCompetition && !entriesQuery.isPending && (
+            <AgotPagination
+              page={pagination.page}
+              pageSize={pagination.pageSize}
+              totalItems={pagination.totalItems}
+              totalPages={pagination.totalPages}
+              onPageChange={pagination.setPage}
+              onPageSizeChange={pagination.setPageSize}
+              ariaLabel="참가 등록 명단 페이지 이동"
+            />
           )}
         </section>
       </QueryState>
