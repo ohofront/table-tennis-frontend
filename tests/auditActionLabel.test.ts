@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   AUDIT_ACTION_LABELS,
   getAuditActionLabel,
+  getAuditTargetLabel,
 } from "@/lib/tournamentSettings";
 
 describe("getAuditActionLabel", () => {
@@ -38,5 +39,28 @@ describe("getAuditActionLabel", () => {
     expect(getAuditActionLabel(undefined)).toBe("-");
     expect(getAuditActionLabel(null)).toBe("-");
     expect(getAuditActionLabel("")).toBe("-");
+  });
+});
+
+describe("getAuditTargetLabel", () => {
+  it("prefers trimmed targetLabel when available", () => {
+    expect(getAuditTargetLabel("group:54", "남자단식 · B조")).toBe(
+      "남자단식 · B조",
+    );
+    expect(getAuditTargetLabel("group:54", "  단체전 · 1조  ")).toBe(
+      "단체전 · 1조",
+    );
+  });
+
+  it("falls back to target when targetLabel is null, undefined, or blank", () => {
+    expect(getAuditTargetLabel("group:54", null)).toBe("group:54");
+    expect(getAuditTargetLabel("group:54", undefined)).toBe("group:54");
+    expect(getAuditTargetLabel("group:54", "   ")).toBe("group:54");
+  });
+
+  it("returns '-' when both targetLabel and target are empty", () => {
+    expect(getAuditTargetLabel(undefined, undefined)).toBe("-");
+    expect(getAuditTargetLabel("", null)).toBe("-");
+    expect(getAuditTargetLabel("   ", "   ")).toBe("-");
   });
 });

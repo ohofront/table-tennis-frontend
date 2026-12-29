@@ -12,6 +12,7 @@ import {
   appendAuditLog,
   getAuditActionLabel,
   getAuditLogs,
+  getAuditTargetLabel,
 } from "@/lib/tournamentSettings";
 import { useAuth } from "@/store/auth";
 import {
@@ -526,7 +527,9 @@ export function FinalReportPanel({
                     <td className="font-semibold">
                       {getAuditActionLabel(log.action)}
                     </td>
-                    <td>{log.target}</td>
+                    <td title={log.target || undefined}>
+                      {getAuditTargetLabel(log.target, log.targetLabel)}
+                    </td>
                     <td>{log.reason}</td>
                   </tr>
                 ))}

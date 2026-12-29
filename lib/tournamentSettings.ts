@@ -21,6 +21,7 @@ export interface AuditLogEntry {
   actor: string;
   action: string;
   target: string;
+  targetLabel?: string | null;
   reason: string;
 }
 
@@ -42,6 +43,13 @@ export function getAuditActionLabel(action?: string | null): string {
   return Object.prototype.hasOwnProperty.call(AUDIT_ACTION_LABELS, action)
     ? AUDIT_ACTION_LABELS[action]
     : action;
+}
+
+export function getAuditTargetLabel(
+  target?: string | null,
+  targetLabel?: string | null,
+): string {
+  return targetLabel?.trim() || target?.trim() || "-";
 }
 
 export interface LiveMatchMeta {
