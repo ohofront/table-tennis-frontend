@@ -757,10 +757,13 @@ footer {
 }
 .form-panel {
   padding: 28px;
-  max-width: 1000px;
 }
 .form-panel > h2 {
   margin-bottom: 25px;
+}
+.form-panel > .panel-heading {
+  padding: 0 0 16px 0;
+  margin-bottom: 20px;
 }
 .form-grid {
   display: grid;
@@ -784,7 +787,7 @@ footer {
   font-weight: 650;
   color: #4b6152;
 }
-input:not([type="checkbox"]),
+input:not([type="checkbox"]):not([type="radio"]),
 select,
 textarea {
   border: 1px solid #dfe6dd;
@@ -795,6 +798,15 @@ textarea {
   width: 100%;
   color: var(--ink);
   max-width: 100%;
+}
+input[type="radio"],
+input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  padding: 0;
+  flex-shrink: 0;
+  accent-color: var(--brand);
 }
 input::placeholder,
 textarea::placeholder {

@@ -331,11 +331,11 @@ export function TournamentBasicForm({
             <label>
               경기방식 <span className="text-rose-600">*</span>
             </label>
-            <div className="flex flex-wrap gap-3 pt-1">
+            <div className="flex flex-wrap items-center gap-4 pt-2">
               {COMPETITION_MODES.map((m) => (
                 <label
                   key={m.value}
-                  className="flex items-center gap-1.5 cursor-pointer text-sm"
+                  className="inline-flex items-center gap-2 cursor-pointer text-sm whitespace-nowrap"
                 >
                   <input
                     type="radio"
@@ -345,7 +345,7 @@ export function TournamentBasicForm({
                     disabled={hasExistingMatches}
                     onChange={() => setCompetitionType(m.value)}
                   />
-                  {m.label}
+                  <span>{m.label}</span>
                 </label>
               ))}
             </div>
@@ -446,7 +446,7 @@ export function TournamentBasicForm({
         </p>
       )}
 
-      <section className="panel flex flex-wrap items-center justify-between gap-4">
+      <section className="panel px-7 py-4 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-4 text-sm text-stone-600">
           <span>
             저장 상태:{" "}
