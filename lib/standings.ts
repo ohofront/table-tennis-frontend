@@ -1,7 +1,12 @@
-import type {
-  GroupStanding,
-  NormalizedAgotMatch,
-  StandingRow,
+import {
+  normalizeAgotMatch,
+  type AwardItem,
+  type DrawKnockoutRound,
+  type DrawResponse,
+  type EntryResponse,
+  type GroupStanding,
+  type NormalizedAgotMatch,
+  type StandingRow,
 } from "./agotData";
 
 function computeRatio(won: number, lost: number): number {
@@ -292,4 +297,257 @@ export function applyHeadToHeadTieBreaker(
       rows: newRows,
     };
   });
+}
+
+export interface CompetitionParticipantOption {
+  entryId: number;
+  displayName: string;
+  clubLabel?: string;
+  divisionLabel?: string;
+}
+
+function isFinishedKnockoutMatch(m: NormalizedAgotMatch): boolean {
+  if (m.isBye) return false;
+  if (m.status !== "COMPLETED" && m.status !== "WALKOVER") return false;
+  return m.winnerSide === "A" || m.winnerSide === "B";
+}
+
+function resolveMatchSideParticipant(
+  m: NormalizedAgotMatch,
+  side: "A" | "B",
+  entryById: Map<number, EntryResponse>,
+  entryByName: Map<string, EntryResponse>,
+): { entryId: number; displayName: string; clubLabel?: string; divisionLabel?: string } | null {
+  const rawEntryId = side === "A" ? m.sideAEntryId : m.sideBEntryId;
+  const rawName = (side === "A" ? m.sideAName : m.sideBName).trim();
+
+  let matchedEntry = rawEntryId != null ? entryById.get(rawEntryId) : undefined;
+  if (!matchedEntry && rawName && rawName !== "미정") {
+    matchedEntry = entryByName.get(rawName);
+  }
+
+  const entryId = rawEntryId ?? matchedEntry?.entryId ?? 0;
+  const displayName =
+    matchedEntry?.displayName || (rawName && rawName !== "미정" ? rawName : "");
+
+  if (!displayName && !entryId) return null;
+
+  return {
+    entryId,
+    displayName: displayName || `참가자 #${entryId}`,
+    clubLabel: matchedEntry?.clubLabel,
+    divisionLabel: matchedEntry?.divisionLabel,
+  };
+}
+
+/**
+ * Derives provisional 1st, 2nd, and joint 3rd place awards from completed
+ * knockout bracket matches (e.g. 8강, 4강, 결승).
+ */
+export function deriveKnockoutAwards(
+  knockout: DrawKnockoutRound[],
+  entries: EntryResponse[] = [],
+): AwardItem[] {
+  if (!knockout.length) return [];
+
+  const entryById = new Map<number, EntryResponse>();
+  const entryByName = new Map<string, EntryResponse>();
+  for (const e of entries) {
+    entryById.set(e.entryId, e);
+    if (e.displayName) {
+      entryByName.set(e.displayName.trim(), e);
+    }
+  }
+
+  // Identify final round (결승) and semifinal round (4강/준결승)
+  const isThirdPlaceLabel = (label: string) =>
+    /3\s*[./·-]\s*4|3위/.test(label);
+  const isFinalLabel = (label: string) =>
+    /결승/.test(label) && !/준결승/.test(label) && !isThirdPlaceLabel(label);
+  const isSemiLabel = (label: string) => /4강|준결승/.test(label);
+
+  let finalRoundIdx = knockout.findIndex((r) =>
+    isFinalLabel(r.roundLabel || ""),
+  );
+  if (finalRoundIdx === -1) {
+    for (let i = knockout.length - 1; i >= 0; i--) {
+      if (
+        !isThirdPlaceLabel(knockout[i].roundLabel || "") &&
+        knockout[i].matches.length === 1
+      ) {
+        finalRoundIdx = i;
+        break;
+      }
+    }
+  }
+
+  let semiRoundIdx = knockout.findIndex((r) => isSemiLabel(r.roundLabel || ""));
+  if (semiRoundIdx === -1 && finalRoundIdx > 0) {
+    const prev = knockout[finalRoundIdx - 1];
+    if (prev && prev.matches.length === 2) {
+      semiRoundIdx = finalRoundIdx - 1;
+    }
+  }
+
+  const thirdPlaceRoundIdx = knockout.findIndex((r) =>
+    isThirdPlaceLabel(r.roundLabel || ""),
+  );
+
+  const awards: AwardItem[] = [];
+  const usedEntryKeys = new Set<string>();
+  const makeKey = (entryId: number, displayName: string) =>
+    entryId > 0 ? `id:${entryId}` : `name:${displayName}`;
+
+  const pushAward = (
+    place: number,
+    placeLabel: string,
+    participant: {
+      entryId: number;
+      displayName: string;
+      clubLabel?: string;
+      divisionLabel?: string;
+    } | null,
+  ) => {
+    if (!participant) return;
+    const key = makeKey(participant.entryId, participant.displayName);
+    if (usedEntryKeys.has(key)) return;
+    usedEntryKeys.add(key);
+    awards.push({
+      place,
+      placeLabel,
+      entryId: participant.entryId,
+      displayName: participant.displayName,
+      clubLabel: participant.clubLabel,
+      divisionLabel: participant.divisionLabel,
+    });
+  };
+
+  if (finalRoundIdx !== -1) {
+    const finalMatches = knockout[finalRoundIdx].matches;
+    if (finalMatches.length > 0) {
+      const norm = normalizeAgotMatch(finalMatches[0], 0);
+      if (isFinishedKnockoutMatch(norm)) {
+        const winSide = norm.winnerSide as "A" | "B";
+        const loseSide = winSide === "A" ? "B" : "A";
+        pushAward(
+          1,
+          "우승",
+          resolveMatchSideParticipant(norm, winSide, entryById, entryByName),
+        );
+        pushAward(
+          2,
+          "준우승",
+          resolveMatchSideParticipant(norm, loseSide, entryById, entryByName),
+        );
+      }
+    }
+  }
+
+  if (thirdPlaceRoundIdx !== -1) {
+    const thirdMatches = knockout[thirdPlaceRoundIdx].matches;
+    if (thirdMatches.length > 0) {
+      const norm = normalizeAgotMatch(thirdMatches[0], 0);
+      if (isFinishedKnockoutMatch(norm)) {
+        const winSide = norm.winnerSide as "A" | "B";
+        pushAward(
+          3,
+          "3위",
+          resolveMatchSideParticipant(norm, winSide, entryById, entryByName),
+        );
+      }
+    }
+  } else if (semiRoundIdx !== -1) {
+    const semiMatches = knockout[semiRoundIdx].matches;
+    semiMatches.forEach((m, idx) => {
+      const norm = normalizeAgotMatch(m, idx);
+      if (!isFinishedKnockoutMatch(norm)) return;
+      const loseSide = norm.winnerSide === "A" ? "B" : "A";
+      pushAward(
+        3,
+        "공동 3위",
+        resolveMatchSideParticipant(norm, loseSide, entryById, entryByName),
+      );
+    });
+  }
+
+  return awards;
+}
+
+/**
+ * Returns only the entries (players / pairs / teams) that actually participated
+ * in the current competition (from the generated draw/standings, or attended
+ * entries if no draw exists yet).
+ */
+export function buildCompetitionParticipants(params: {
+  draw?: DrawResponse | null;
+  standingsGroups?: GroupStanding[];
+  entries?: EntryResponse[];
+  isTeam?: boolean;
+}): CompetitionParticipantOption[] {
+  const { draw, standingsGroups = [], entries = [], isTeam = false } = params;
+
+  const entryById = new Map<number, EntryResponse>();
+  for (const e of entries) {
+    entryById.set(e.entryId, e);
+  }
+
+  const byId = new Map<number, CompetitionParticipantOption>();
+  const addParticipant = (
+    entryId: number | undefined | null,
+    displayName?: string,
+    clubLabel?: string,
+    divisionLabel?: string,
+  ) => {
+    if (entryId == null || entryId <= 0 || byId.has(entryId)) return;
+    const base = entryById.get(entryId);
+    const name = (displayName || base?.displayName || "").trim();
+    if (!name || name === "미정") return;
+    byId.set(entryId, {
+      entryId,
+      displayName: name,
+      clubLabel: clubLabel ?? base?.clubLabel,
+      divisionLabel: divisionLabel ?? base?.divisionLabel,
+    });
+  };
+
+  // 1. Entries present in draw groups (exact competing teams/players)
+  for (const g of draw?.groups ?? []) {
+    for (const e of g.entries ?? []) {
+      addParticipant(e.entryId, e.displayName, e.clubLabel, e.divisionLabel);
+    }
+  }
+
+  // 2. Entries present in group standings
+  for (const g of standingsGroups) {
+    for (const row of g.rows ?? []) {
+      addParticipant(row.entryId, row.displayName);
+    }
+  }
+
+  // 3. Entries present in knockout bracket matches
+  for (const round of draw?.knockout ?? []) {
+    round.matches.forEach((m, idx) => {
+      const norm = normalizeAgotMatch(m, idx);
+      addParticipant(norm.sideAEntryId, norm.sideAName);
+      addParticipant(norm.sideBEntryId, norm.sideBName);
+    });
+  }
+
+  if (byId.size > 0) {
+    return Array.from(byId.values());
+  }
+
+  // 4. Fallback when draw has not been generated yet: attended entries only
+  const attended = entries.filter((e) => e.attended);
+  const filtered =
+    isTeam && attended.some((e) => e.entryKind === "TEAM")
+      ? attended.filter((e) => e.entryKind === "TEAM")
+      : attended;
+
+  return filtered.map((e) => ({
+    entryId: e.entryId,
+    displayName: e.displayName,
+    clubLabel: e.clubLabel,
+    divisionLabel: e.divisionLabel,
+  }));
 }
