@@ -63,6 +63,7 @@ export function AgotDraws() {
     tournaments,
     activeTournament,
     selectTournament,
+    competitionsQuery,
     competitions,
     activeCompetition,
     selectCompetition,
@@ -72,6 +73,12 @@ export function AgotDraws() {
   const drawPath = compId ? `/competitions/${compId}/draw` : "";
   const drawQuery = useApi<DrawResponse>(drawPath, Boolean(compId));
   const draw = drawQuery.data;
+
+  const isLoadingDraw =
+    (Boolean(activeTournament) && competitionsQuery.isPending) ||
+    (Boolean(compId) && drawQuery.isPending);
+  const isRefreshingDraw =
+    !isLoadingDraw && Boolean(compId) && drawQuery.isFetching;
 
   const isIndividualTeamMode = Boolean(draw?.individualTeamMode);
   const attendedIndividualCount = draw?.attendedIndividualCount ?? 0;
@@ -892,7 +899,21 @@ export function AgotDraws() {
                     color: "#0f766e",
                   }}
                 >
-                  {attendedEntryCount}팀
+                  {isLoadingDraw ? (
+                    <span
+                      className="muted inline-flex items-center gap-1.5"
+                      role="status"
+                      style={{ fontSize: 12.5, fontWeight: 500 }}
+                    >
+                      <span
+                        className="spinner"
+                        style={{ width: 14, height: 14, borderWidth: 2 }}
+                      />
+                      불러오는 중…
+                    </span>
+                  ) : (
+                    `${attendedEntryCount}팀`
+                  )}
                 </div>
               )}
             </div>
@@ -952,7 +973,8 @@ export function AgotDraws() {
               </div>
 
               {individualEntriesQuery.isPending ? (
-                <div className="empty" style={{ minHeight: 90 }}>
+                <div className="empty" role="status" style={{ minHeight: 90 }}>
+                  <span className="spinner" />
                   출석 확인된 선수 목록을 불러오는 중입니다…
                 </div>
               ) : attendedPlayers.length === 0 ? (
@@ -1337,6 +1359,7 @@ export function AgotDraws() {
               className="agot-btn primary"
               disabled={
                 !activeCompetition ||
+                isLoadingDraw ||
                 busy ||
                 (isIndividualTeamMode &&
                   teamFormationMode === "MANUAL" &&
@@ -1389,11 +1412,24 @@ export function AgotDraws() {
           <div className="agot-card-header">
             <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
               <h2>조 편성 결과</h2>
-              {draw?.hasDraw && (
+              {!isLoadingDraw && draw?.hasDraw && (
                 <span className="agot-pill teal">대진 생성 완료</span>
               )}
+              {isRefreshingDraw && (
+                <span
+                  className="muted inline-flex items-center gap-1.5"
+                  role="status"
+                  style={{ fontSize: 12 }}
+                >
+                  <span
+                    className="spinner"
+                    style={{ width: 12, height: 12, borderWidth: 2 }}
+                  />
+                  불러오는 중…
+                </span>
+              )}
             </div>
-            {draw?.hasDraw && groups.length > 0 && (
+            {!isLoadingDraw && draw?.hasDraw && groups.length > 0 && (
               <div
                 className="agot-row-actions agot-no-print"
                 style={{ alignItems: "center" }}
@@ -1420,7 +1456,24 @@ export function AgotDraws() {
             )}
           </div>
 
-          {groups.length === 0 ? (
+          {isLoadingDraw ? (
+            <div className="empty" role="status">
+              <span className="spinner" />
+              조 편성 결과를 불러오는 중입니다…
+            </div>
+          ) : drawQuery.error ? (
+            <div className="empty" role="alert">
+              <strong>조 편성 결과를 불러오지 못했습니다</strong>
+              <p>{drawQuery.error.message}</p>
+              <button
+                type="button"
+                className="agot-btn"
+                onClick={() => void drawQuery.refetch()}
+              >
+                다시 시도
+              </button>
+            </div>
+          ) : groups.length === 0 ? (
             <div className="agot-notice-box">
               {draw?.hasDraw && format === "SINGLE_ELIMINATION"
                 ? "단일 토너먼트 방식으로 생성되어 조 편성 없이 아래 본선 대진이 진행됩니다."
