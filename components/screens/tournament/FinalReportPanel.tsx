@@ -8,7 +8,11 @@ import { QueryState } from "@/components/common/QueryState";
 import { AdminOnly } from "@/components/common/AdminOnly";
 import { Modal } from "@/components/common/Modal";
 import { downloadCsv, printCurrentView } from "@/lib/export";
-import { appendAuditLog, getAuditLogs } from "@/lib/tournamentSettings";
+import {
+  appendAuditLog,
+  getAuditActionLabel,
+  getAuditLogs,
+} from "@/lib/tournamentSettings";
 import { useAuth } from "@/store/auth";
 import {
   Trophy,
@@ -519,7 +523,9 @@ export function FinalReportPanel({
                       {new Date(log.timestamp).toLocaleString("ko-KR")}
                     </td>
                     <td>{log.actor}</td>
-                    <td className="font-semibold">{log.action}</td>
+                    <td className="font-semibold">
+                      {getAuditActionLabel(log.action)}
+                    </td>
                     <td>{log.target}</td>
                     <td>{log.reason}</td>
                   </tr>

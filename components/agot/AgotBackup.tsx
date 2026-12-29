@@ -10,6 +10,7 @@ import type {
   TournamentRestoreResponse,
 } from "@/lib/agotData";
 import { date } from "@/lib/format";
+import { getAuditActionLabel } from "@/lib/tournamentSettings";
 import { useAuth } from "@/store/auth";
 
 interface AuditLogItem {
@@ -324,7 +325,7 @@ export function AgotBackup() {
                     <td>{log.createdAt ? date(log.createdAt) : "-"}</td>
                     <td>{log.actorName || "-"}</td>
                     <td>
-                      <strong>{log.action || "-"}</strong>
+                      <strong>{getAuditActionLabel(log.action)}</strong>
                     </td>
                     <td>{log.target || "-"}</td>
                     <td>{log.reason || "-"}</td>
