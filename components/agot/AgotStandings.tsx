@@ -3,14 +3,17 @@ import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Trophy } from "lucide-react";
 import { useApi, useList } from "@/hooks/useApi";
-import { api, json } from "@/lib/api";
+import { api, json, queryString } from "@/lib/api";
+import type { Match } from "@/lib/types";
 import { useActiveTournament } from "@/store/agot";
 import {
   downloadCsv,
+  normalizeAgotMatch,
   type CompetitionAwardsResponse,
   type EntryResponse,
   type StandingsResponse,
 } from "@/lib/agotData";
+import { applyHeadToHeadTieBreaker } from "@/lib/standings";
 import { TournamentCompetitionBar } from "@/components/agot/TournamentCompetitionBar";
 import { QueryState } from "@/components/common/QueryState";
 import { Modal } from "@/components/common/Modal";
@@ -48,6 +51,15 @@ export function AgotStandings() {
     Boolean(compId),
   );
 
+  const groupMatchesPath = compId
+    ? `/competitions/${compId}/matches${queryString({
+        stage: "GROUP",
+        size: 200,
+        sort: "matchOrder,asc",
+      })}`
+    : "";
+  const groupMatchesQuery = useList<Match>(groupMatchesPath, Boolean(compId));
+
   const [busyGroupId, setBusyGroupId] = useState<number | null>(null);
   const [isAwardModalOpen, setIsAwardModalOpen] = useState(false);
   const [firstId, setFirstId] = useState<string>("");
@@ -58,7 +70,22 @@ export function AgotStandings() {
   const [feedback, setFeedback] = useState("");
   const [error, setError] = useState("");
 
-  const groupStandings = standingsQuery.data?.groups ?? [];
+  const groupMatches = useMemo(
+    () =>
+      (groupMatchesQuery.data ?? []).map((m, idx) =>
+        normalizeAgotMatch(m, idx, activeCompetition?.bestOf || 5),
+      ),
+    [groupMatchesQuery.data, activeCompetition?.bestOf],
+  );
+
+  const groupStandings = useMemo(
+    () =>
+      applyHeadToHeadTieBreaker(
+        standingsQuery.data?.groups ?? [],
+        groupMatches,
+      ),
+    [standingsQuery.data?.groups, groupMatches],
+  );
   const awardsData = awardsQuery.data;
   const awardItems = useMemo(
     () => awardsData?.awards ?? [],
@@ -247,7 +274,8 @@ export function AgotStandings() {
           </div>
           <div className="agot-notice-box" style={{ marginTop: 0 }}>
             승수 → 동률자 간 승수 → 동률자 간 세트 득실률 → 세트별 점수가 모두 입력된 경우
-            동률자 간 점수 득실률. 미해결 동률은 운영자 확정이 필요합니다.
+            동률자 간 점수 득실률 (승·패·세트 득실·세트 득실률이 모두 같은 경우 맞대결 승리 팀 우위 적용).
+            미해결 동률은 운영자 확정이 필요합니다.
           </div>
         </section>
 

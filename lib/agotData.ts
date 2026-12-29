@@ -338,6 +338,7 @@ export interface StandingRow {
   displayName: string;
   played: number;
   wins: number;
+  draws?: number;
   losses: number;
   setsWon: number;
   setsLost: number;
