@@ -31,7 +31,16 @@ import {
   resolveSetMode,
   type SetModeCode,
 } from "@/lib/scoring";
+import {
+  createGroupEditDraft,
+  hasGroupMatchRecords,
+  hasKnockoutInProgress,
+  moveEntryBetweenGroups,
+  reorderEntryInGroup,
+  type GroupEditDraft,
+} from "@/lib/drawGuards";
 import { TournamentCompetitionBar } from "@/components/agot/TournamentCompetitionBar";
+import { Modal } from "@/components/common/Modal";
 import { QueryState } from "@/components/common/QueryState";
 import { useAuth } from "@/store/auth";
 
@@ -84,6 +93,10 @@ export function AgotDraws() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [feedback, setFeedback] = useState("");
+  const [isEditGroupsOpen, setIsEditGroupsOpen] = useState(false);
+  const [groupEditDraft, setGroupEditDraft] = useState<GroupEditDraft[]>([]);
+  const [savingGroupEdit, setSavingGroupEdit] = useState(false);
+  const [groupEditError, setGroupEditError] = useState("");
 
   // 단체전 개인 선등록 모드: 자동 / 수동 팀 편성 상태 (종목별 전역 스토어 + localStorage 유지)
   const autoTeamSize = useAgotStore((s) =>
@@ -183,6 +196,9 @@ export function AgotDraws() {
     setPlayerKeyword("");
     setError("");
     setFeedback("");
+    setIsEditGroupsOpen(false);
+    setGroupEditDraft([]);
+    setGroupEditError("");
   }, [compId]);
 
   useEffect(() => {
@@ -472,16 +488,20 @@ export function AgotDraws() {
     }
   }
 
-  async function executeReset(force = false) {
+  async function executeReset() {
     if (!activeCompetition) return;
     if (!isAdmin) {
       setError("관리자(ADMIN) 로그인 후 대진을 초기화할 수 있습니다.");
       return;
     }
+    if (groupMatchRecordsExist) {
+      setError("예선 경기 기록이 존재하여 대진을 초기화할 수 없습니다.");
+      return;
+    }
     const confirmMsg = isIndividualTeamMode
       ? "기존 조 편성, 생성된 경기 및 자동 생성된 팀을 초기화하시겠습니까?\n(개인 선등록 명단은 보존됩니다.)"
       : "기존 조 편성과 생성된 경기를 모두 초기화하시겠습니까?";
-    if (!force && !confirm(confirmMsg)) {
+    if (!confirm(confirmMsg)) {
       return;
     }
     setBusy(true);
@@ -489,23 +509,12 @@ export function AgotDraws() {
     setFeedback("");
     try {
       await api(
-        `/competitions/${compId}/draw?force=${force ? "true" : "false"}`,
+        `/competitions/${compId}/draw?force=false`,
         json("DELETE"),
       );
       await queryClient.invalidateQueries();
       setFeedback("대진 초기화가 완료되었습니다.");
     } catch (err) {
-      if (err instanceof ApiError && err.status === 409 && !force) {
-        setBusy(false);
-        if (
-          confirm(
-            `${err.message}\n\n입력된 경기 결과까지 모두 삭제하고 강제 초기화하시겠습니까?`,
-          )
-        ) {
-          await executeReset(true);
-        }
-        return;
-      }
       const message =
         err instanceof ApiError
           ? err.message
@@ -516,9 +525,85 @@ export function AgotDraws() {
     }
   }
 
-  const groups = draw?.groups ?? [];
-  const knockout = draw?.knockout ?? [];
+  const groups = useMemo(() => draw?.groups ?? [], [draw?.groups]);
+  const knockout = useMemo(() => draw?.knockout ?? [], [draw?.knockout]);
   const attendedEntryCount = draw?.attendedEntryCount ?? 0;
+  const groupMatchRecordsExist = useMemo(
+    () => hasGroupMatchRecords(groups),
+    [groups],
+  );
+  const knockoutInProgress = useMemo(
+    () => hasKnockoutInProgress(knockout),
+    [knockout],
+  );
+
+  function openEditGroupsModal() {
+    if (!isAdmin) {
+      setError("관리자(ADMIN) 로그인 후 대진표를 수정할 수 있습니다.");
+      return;
+    }
+    if (knockoutInProgress) {
+      setError(
+        "본선 토너먼트 대진이 진행 중이어서 대진표를 수정할 수 없습니다.",
+      );
+      return;
+    }
+    setError("");
+    setGroupEditError("");
+    setGroupEditDraft(createGroupEditDraft(groups));
+    setIsEditGroupsOpen(true);
+  }
+
+  async function handleSaveGroupEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!activeCompetition || !compId || !isAdmin) return;
+    if (knockoutInProgress) {
+      setGroupEditError(
+        "본선 토너먼트 대진이 진행 중이어서 대진표를 수정할 수 없습니다.",
+      );
+      return;
+    }
+
+    const underfilled = groupEditDraft.find((g) => g.entries.length < 2);
+    if (underfilled) {
+      setGroupEditError(
+        `${underfilled.groupName}에 최소 2팀 이상 배정되어야 합니다.`,
+      );
+      return;
+    }
+
+    setSavingGroupEdit(true);
+    setGroupEditError("");
+    setFeedback("");
+    try {
+      await api<DrawResponse>(
+        `/competitions/${compId}/draw/groups`,
+        json("PUT", {
+          groups: groupEditDraft.map((g) => ({
+            groupId: g.groupId,
+            entryIds: g.entries.map((entry) => entry.entryId),
+          })),
+        }),
+      );
+      await queryClient.invalidateQueries();
+      setFeedback("조 편성 대진표가 수정되었습니다.");
+      setIsEditGroupsOpen(false);
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 404 || err.status === 405)) {
+        setGroupEditError(
+          "백엔드에 조 편성 수정 API(PUT /api/v1/competitions/{competitionId}/draw/groups)가 아직 반영되지 않았습니다. 백엔드 반영 후 다시 시도해주세요.",
+        );
+      } else {
+        setGroupEditError(
+          err instanceof ApiError
+            ? err.message
+            : (err as Error).message || "조 편성 수정에 실패했습니다.",
+        );
+      }
+    } finally {
+      setSavingGroupEdit(false);
+    }
+  }
 
   return (
     <div>
@@ -1273,8 +1358,18 @@ export function AgotDraws() {
             <button
               type="button"
               className="agot-btn danger-outline"
-              disabled={!activeCompetition || !draw?.hasDraw || busy}
-              onClick={() => void executeReset(false)}
+              disabled={
+                !activeCompetition ||
+                !draw?.hasDraw ||
+                busy ||
+                groupMatchRecordsExist
+              }
+              title={
+                groupMatchRecordsExist
+                  ? "예선 경기 기록이 존재하여 대진을 초기화할 수 없습니다."
+                  : undefined
+              }
+              onClick={() => void executeReset()}
             >
               대진 초기화
             </button>
@@ -1282,14 +1377,46 @@ export function AgotDraws() {
               예선 경기 기록
             </Link>
           </div>
+          {draw?.hasDraw && groupMatchRecordsExist && (
+            <p className="muted" style={{ fontSize: 12, marginTop: 8, marginBottom: 0 }}>
+              예선 경기 기록이 존재하여 대진 초기화를 사용할 수 없습니다.
+            </p>
+          )}
         </section>
 
         {/* 조 편성 결과 */}
         <section className="agot-card">
           <div className="agot-card-header">
-            <h2>조 편성 결과</h2>
-            {draw?.hasDraw && (
-              <span className="agot-pill teal">대진 생성 완료</span>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <h2>조 편성 결과</h2>
+              {draw?.hasDraw && (
+                <span className="agot-pill teal">대진 생성 완료</span>
+              )}
+            </div>
+            {draw?.hasDraw && groups.length > 0 && (
+              <div
+                className="agot-row-actions agot-no-print"
+                style={{ alignItems: "center" }}
+              >
+                {knockoutInProgress && (
+                  <span className="agot-pill amber">
+                    본선 진행 중 · 수정 불가
+                  </span>
+                )}
+                <button
+                  type="button"
+                  className="agot-btn sm primary"
+                  disabled={!isAdmin || busy || knockoutInProgress}
+                  title={
+                    knockoutInProgress
+                      ? "본선 토너먼트 대진이 진행 중이어서 대진표를 수정할 수 없습니다."
+                      : "조 편성(조 이동 및 팀 순서)을 수정합니다."
+                  }
+                  onClick={openEditGroupsModal}
+                >
+                  대진표 수정
+                </button>
+              </div>
             )}
           </div>
 
@@ -1535,6 +1662,207 @@ export function AgotDraws() {
           </section>
         )}
       </QueryState>
+
+      {/* 조 편성 대진표 수정 모달 */}
+      {isEditGroupsOpen && (
+        <Modal
+          titleId="agot-edit-groups-title"
+          wide
+          onClose={() => {
+            if (!savingGroupEdit) setIsEditGroupsOpen(false);
+          }}
+        >
+          <div className="agot-modal-header">
+            <h2 id="agot-edit-groups-title">
+              대진표 수정 — {activeCompetition?.name}
+            </h2>
+            <button
+              type="button"
+              className="agot-modal-close"
+              aria-label="닫기"
+              disabled={savingGroupEdit}
+              onClick={() => setIsEditGroupsOpen(false)}
+            >
+              ×
+            </button>
+          </div>
+
+          <form onSubmit={handleSaveGroupEdit}>
+            <div className="agot-notice-box" style={{ marginTop: 0, marginBottom: 14 }}>
+              각 팀의 소속 조를 변경(예: A조 ↔ B조)하거나 조 내 순서를 조정한 뒤 저장하세요.
+              본선 토너먼트 대진이 진행 중인 경우에는 수정할 수 없습니다.
+            </div>
+
+            <div className="agot-group-grid" style={{ maxHeight: "55vh", overflowY: "auto" }}>
+              {groupEditDraft.map((g) => (
+                <div className="agot-group-box" key={g.groupId}>
+                  <div className="agot-group-box-head">
+                    <h3>{g.groupName}</h3>
+                    <span
+                      className={`agot-pill ${g.entries.length < 2 ? "amber" : "teal"}`}
+                    >
+                      {g.entries.length}팀
+                    </span>
+                  </div>
+
+                  {g.entries.length === 0 ? (
+                    <p className="muted">배정된 팀이 없습니다.</p>
+                  ) : (
+                    <ol className="agot-group-list">
+                      {g.entries.map((entry, idx) => (
+                        <li
+                          key={entry.entryId}
+                          style={{
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: 8,
+                          }}
+                        >
+                          <div
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              gap: 8,
+                              minWidth: 0,
+                              flex: 1,
+                            }}
+                          >
+                            <span className="agot-slot-num">
+                              {String(idx + 1).padStart(2, "0")}
+                            </span>
+                            <strong
+                              style={{
+                                fontSize: 13,
+                                overflow: "hidden",
+                                textOverflow: "ellipsis",
+                                whiteSpace: "nowrap",
+                              }}
+                              title={entry.displayName}
+                            >
+                              {entry.displayName}
+                            </strong>
+                          </div>
+
+                          <div
+                            className="agot-row-actions"
+                            style={{ gap: 4, flexShrink: 0 }}
+                          >
+                            {groupEditDraft.length > 1 && (
+                              <select
+                                aria-label={`${entry.displayName} 조 변경`}
+                                value={g.groupId}
+                                disabled={savingGroupEdit}
+                                style={{
+                                  padding: "3px 6px",
+                                  fontSize: 12,
+                                  borderRadius: 6,
+                                  border: "1px solid var(--line)",
+                                  background: "var(--surface)",
+                                }}
+                                onChange={(e) => {
+                                  const nextGroupId = Number(e.target.value);
+                                  setGroupEditError("");
+                                  setGroupEditDraft((prev) =>
+                                    moveEntryBetweenGroups(
+                                      prev,
+                                      entry.entryId,
+                                      g.groupId,
+                                      nextGroupId,
+                                    ),
+                                  );
+                                }}
+                              >
+                                {groupEditDraft.map((opt) => (
+                                  <option key={opt.groupId} value={opt.groupId}>
+                                    {opt.groupName}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+                            <button
+                              type="button"
+                              className="agot-btn sm"
+                              aria-label={`${entry.displayName} 위로 이동`}
+                              disabled={savingGroupEdit || idx === 0}
+                              onClick={() =>
+                                setGroupEditDraft((prev) =>
+                                  reorderEntryInGroup(
+                                    prev,
+                                    g.groupId,
+                                    entry.entryId,
+                                    "up",
+                                  ),
+                                )
+                              }
+                            >
+                              ▲
+                            </button>
+                            <button
+                              type="button"
+                              className="agot-btn sm"
+                              aria-label={`${entry.displayName} 아래로 이동`}
+                              disabled={
+                                savingGroupEdit || idx === g.entries.length - 1
+                              }
+                              onClick={() =>
+                                setGroupEditDraft((prev) =>
+                                  reorderEntryInGroup(
+                                    prev,
+                                    g.groupId,
+                                    entry.entryId,
+                                    "down",
+                                  ),
+                                )
+                              }
+                            >
+                              ▼
+                            </button>
+                          </div>
+                        </li>
+                      ))}
+                    </ol>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            {groupEditError && (
+              <p className="alert" role="alert" style={{ marginTop: 12 }}>
+                {groupEditError}
+              </p>
+            )}
+
+            <div className="agot-modal-footer">
+              <button
+                type="button"
+                className="agot-btn"
+                disabled={savingGroupEdit}
+                onClick={() => {
+                  setGroupEditError("");
+                  setGroupEditDraft(createGroupEditDraft(groups));
+                }}
+              >
+                원래대로
+              </button>
+              <button
+                type="button"
+                className="agot-btn"
+                disabled={savingGroupEdit}
+                onClick={() => setIsEditGroupsOpen(false)}
+              >
+                취소
+              </button>
+              <button
+                type="submit"
+                className="agot-btn primary"
+                disabled={savingGroupEdit}
+              >
+                {savingGroupEdit ? "저장 중…" : "대진표 저장"}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
 
       {/* 플로팅 에러 / 성공 토스트 */}
       {(error || feedback) && (
