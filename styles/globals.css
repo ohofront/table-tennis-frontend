@@ -836,6 +836,98 @@ select:disabled {
   opacity: 0.6;
   background-color: #f3f6f4;
 }
+select option {
+  background-color: #ffffff;
+  color: var(--ink);
+  padding: 8px 12px;
+}
+select option:checked {
+  background-color: #e4f2eb;
+  color: var(--brand);
+  font-weight: 600;
+}
+@supports (appearance: base-select) {
+  select,
+  select::picker(select) {
+    appearance: base-select;
+  }
+  select {
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    background-image: none;
+    padding: 10px 13px;
+  }
+  select::picker-icon {
+    color: #4b6152;
+    font-size: 11px;
+    margin-left: auto;
+    transition: transform 0.18s ease, color 0.16s ease;
+  }
+  select:hover:not(:disabled)::picker-icon {
+    color: var(--brand);
+  }
+  select:open::picker-icon {
+    transform: rotate(180deg);
+    color: var(--brand);
+  }
+  select::picker(select) {
+    border: 1px solid #d5e0d8;
+    border-radius: 10px;
+    background-color: #ffffff;
+    padding: 6px;
+    margin-top: 6px;
+    min-width: anchor-size(width);
+    max-height: 300px;
+    overflow-y: auto;
+    box-shadow:
+      0 12px 28px rgba(23, 52, 41, 0.12),
+      0 2px 6px rgba(23, 52, 41, 0.06);
+    color: var(--ink);
+  }
+  select option {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 12px;
+    border-radius: 7px;
+    font-size: 13.5px;
+    line-height: 1.45;
+    background-color: transparent;
+    color: var(--ink);
+    cursor: pointer;
+    transition:
+      background-color 0.12s ease,
+      color 0.12s ease;
+  }
+  select option:hover,
+  select option:focus-visible {
+    background-color: #eef6f2;
+    color: #135a42;
+    outline: none;
+  }
+  select option:checked {
+    background-color: #e4f2eb;
+    color: var(--brand);
+    font-weight: 600;
+  }
+  select option::checkmark {
+    order: 1;
+    margin-left: auto;
+    color: var(--brand);
+    font-size: 13px;
+  }
+  select optgroup {
+    padding: 4px 0;
+  }
+  select optgroup legend {
+    padding: 4px 10px;
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--muted);
+  }
+}
 input[type="radio"],
 input[type="checkbox"] {
   width: 16px;
@@ -1138,6 +1230,11 @@ td small {
   color: var(--ink);
   font-size: 13px;
   cursor: pointer;
+}
+@supports (appearance: base-select) {
+  .agot-pagination-size select {
+    padding: 6px 12px;
+  }
 }
 .profile {
   display: flex;
