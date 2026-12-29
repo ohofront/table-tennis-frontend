@@ -103,7 +103,7 @@ export function AgotUserAccounts() {
 
     const usersPath = `/users${queryString({
         page: 1,
-        size: 200,
+        size: 100,
         sort: "reg_date,desc",
         keyword: debouncedKeyword.trim() || undefined,
     })}`;
