@@ -10,10 +10,15 @@ import {
   downloadCsv,
   normalizeAgotMatch,
   type CompetitionAwardsResponse,
+  type DrawResponse,
   type EntryResponse,
   type StandingsResponse,
 } from "@/lib/agotData";
-import { applyHeadToHeadTieBreaker } from "@/lib/standings";
+import {
+  applyHeadToHeadTieBreaker,
+  buildCompetitionParticipants,
+  deriveKnockoutAwards,
+} from "@/lib/standings";
 import { TournamentCompetitionBar } from "@/components/agot/TournamentCompetitionBar";
 import { QueryState } from "@/components/common/QueryState";
 import { Modal } from "@/components/common/Modal";
@@ -46,6 +51,9 @@ export function AgotStandings() {
     Boolean(compId),
   );
 
+  const drawPath = compId ? `/competitions/${compId}/draw` : "";
+  const drawQuery = useApi<DrawResponse>(drawPath, Boolean(compId));
+
   const entriesQuery = useList<EntryResponse>(
     compId ? `/competitions/${compId}/entries` : "",
     Boolean(compId),
@@ -62,6 +70,11 @@ export function AgotStandings() {
 
   const [busyGroupId, setBusyGroupId] = useState<number | null>(null);
   const [isAwardModalOpen, setIsAwardModalOpen] = useState(false);
+  const [isAwardsUnconfirmedDraft, setIsAwardsUnconfirmedDraft] =
+    useState(false);
+  const [explicitlyClearedCompIds, setExplicitlyClearedCompIds] = useState<
+    Record<string, boolean>
+  >({});
   const [firstId, setFirstId] = useState<string>("");
   const [secondId, setSecondId] = useState<string>("");
   const [thirdAId, setThirdAId] = useState<string>("");
@@ -69,6 +82,12 @@ export function AgotStandings() {
   const [savingAwards, setSavingAwards] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    setIsAwardsUnconfirmedDraft(false);
+    setIsAwardModalOpen(false);
+    setError("");
+  }, [compId]);
 
   const groupMatches = useMemo(
     () =>
@@ -91,18 +110,76 @@ export function AgotStandings() {
     () => awardsData?.awards ?? [],
     [awardsData?.awards],
   );
-  const entries = entriesQuery.data ?? [];
+  const entries = useMemo(() => entriesQuery.data ?? [], [entriesQuery.data]);
+
+  const derivedKnockoutAwards = useMemo(
+    () => deriveKnockoutAwards(drawQuery.data?.knockout ?? [], entries),
+    [drawQuery.data?.knockout, entries],
+  );
+
+  const participantEntries = useMemo(
+    () =>
+      buildCompetitionParticipants({
+        draw: drawQuery.data,
+        standingsGroups: groupStandings,
+        entries,
+        isTeam: activeCompetition?.isTeam,
+      }),
+    [drawQuery.data, groupStandings, entries, activeCompetition?.isTeam],
+  );
+
+  const hasSavedAwards = awardItems.length > 0;
+  const isExplicitlyCleared = Boolean(
+    compId && explicitlyClearedCompIds[compId],
+  );
+  const effectiveAwards = useMemo(() => {
+    if (isAwardsUnconfirmedDraft) return [];
+    if (hasSavedAwards) return awardItems;
+    if (isExplicitlyCleared) return [];
+    return derivedKnockoutAwards;
+  }, [
+    isAwardsUnconfirmedDraft,
+    hasSavedAwards,
+    awardItems,
+    isExplicitlyCleared,
+    derivedKnockoutAwards,
+  ]);
+
+  const isShowingDerivedAwards =
+    !isAwardsUnconfirmedDraft &&
+    !hasSavedAwards &&
+    !isExplicitlyCleared &&
+    derivedKnockoutAwards.length > 0;
 
   useEffect(() => {
     if (!isAwardModalOpen) return;
-    const p1 = awardItems.find((a) => a.place === 1);
-    const p2 = awardItems.find((a) => a.place === 2);
-    const p3s = awardItems.filter((a) => a.place === 3);
-    setFirstId(p1 ? String(p1.entryId) : "");
-    setSecondId(p2 ? String(p2.entryId) : "");
-    setThirdAId(p3s[0] ? String(p3s[0].entryId) : "");
-    setThirdBId(p3s[1] ? String(p3s[1].entryId) : "");
-  }, [isAwardModalOpen, awardItems]);
+    if (isAwardsUnconfirmedDraft) {
+      setFirstId("");
+      setSecondId("");
+      setThirdAId("");
+      setThirdBId("");
+      return;
+    }
+    const p1 = effectiveAwards.find((a) => a.place === 1);
+    const p2 = effectiveAwards.find((a) => a.place === 2);
+    const p3s = effectiveAwards.filter((a) => a.place === 3);
+    setFirstId(p1 && p1.entryId > 0 ? String(p1.entryId) : "");
+    setSecondId(p2 && p2.entryId > 0 ? String(p2.entryId) : "");
+    setThirdAId(p3s[0] && p3s[0].entryId > 0 ? String(p3s[0].entryId) : "");
+    setThirdBId(p3s[1] && p3s[1].entryId > 0 ? String(p3s[1].entryId) : "");
+  }, [isAwardModalOpen, isAwardsUnconfirmedDraft, effectiveAwards]);
+
+  function handleUnconfirmAwardsDraft() {
+    if (!isAdmin) {
+      setError("관리자(ADMIN) 로그인 후 입상자 확정을 해제할 수 있습니다.");
+      return;
+    }
+    setError("");
+    setIsAwardsUnconfirmedDraft(true);
+    setFeedback(
+      "종목 입상자가 미확정 상태로 변경되었습니다. '입상자 지정 / 확정' 버튼을 눌러 확인 후 저장해주세요.",
+    );
+  }
 
   async function handleFinalizeGroup(
     groupId: number,
@@ -156,15 +233,29 @@ export function AgotStandings() {
     setError("");
     setFeedback("");
     try {
+      const nextConfirmed = picks.length > 0;
       await api(
         `/competitions/${compId}/awards`,
         json("PUT", {
           awards: picks,
-          confirmed: true,
+          confirmed: nextConfirmed,
         }),
       );
+      setExplicitlyClearedCompIds((prev) => {
+        if (!nextConfirmed) {
+          return { ...prev, [compId]: true };
+        }
+        const next = { ...prev };
+        delete next[compId];
+        return next;
+      });
+      setIsAwardsUnconfirmedDraft(false);
       await queryClient.invalidateQueries();
-      setFeedback("입상자 내역이 저장 및 확정되었습니다.");
+      setFeedback(
+        nextConfirmed
+          ? "입상자 내역이 저장 및 확정되었습니다."
+          : "입상자 정보가 미확정 상태로 저장되었습니다.",
+      );
       setIsAwardModalOpen(false);
     } catch (err) {
       setError((err as Error).message || "입상자 저장에 실패했습니다.");
@@ -213,9 +304,12 @@ export function AgotStandings() {
     );
   }
 
-  const champion = awardItems.find((a) => a.place === 1);
-  const runnerUp = awardItems.find((a) => a.place === 2);
-  const thirds = awardItems.filter((a) => a.place === 3);
+  const champion = effectiveAwards.find((a) => a.place === 1);
+  const runnerUp = effectiveAwards.find((a) => a.place === 2);
+  const thirds = effectiveAwards.filter((a) => a.place === 3);
+  const canUnconfirmAwards =
+    !isAwardsUnconfirmedDraft &&
+    (effectiveAwards.length > 0 || Boolean(awardsData?.confirmed));
 
   return (
     <div>
@@ -386,21 +480,35 @@ export function AgotStandings() {
                   <Trophy size={16} /> 종목 입상자 관리
                 </span>
               </h2>
-              {awardsData?.confirmed && (
+              {isAwardsUnconfirmedDraft ? (
+                <span className="agot-pill amber">미확정 (저장 필요)</span>
+              ) : awardsData?.confirmed ? (
                 <span className="agot-pill teal">입상자 확정됨</span>
-              )}
+              ) : isShowingDerivedAwards ? (
+                <span className="agot-pill amber">본선 결과 반영</span>
+              ) : null}
             </div>
             {isAdmin && activeCompetition && (
-              <button
-                type="button"
-                className="agot-btn primary sm agot-no-print"
-                onClick={() => {
-                  setError("");
-                  setIsAwardModalOpen(true);
-                }}
-              >
-                입상자 지정 / 확정
-              </button>
+              <div className="flex items-center gap-2 agot-no-print">
+                <button
+                  type="button"
+                  className="agot-btn sm"
+                  disabled={!canUnconfirmAwards}
+                  onClick={handleUnconfirmAwardsDraft}
+                >
+                  확정 해제
+                </button>
+                <button
+                  type="button"
+                  className="agot-btn primary sm"
+                  onClick={() => {
+                    setError("");
+                    setIsAwardModalOpen(true);
+                  }}
+                >
+                  입상자 지정 / 확정
+                </button>
+              </div>
             )}
           </div>
 
@@ -471,10 +579,12 @@ export function AgotStandings() {
                   value={firstId}
                   onChange={(e) => setFirstId(e.target.value)}
                 >
-                  <option value="">미선택</option>
-                  {entries.map((en) => (
+                  <option value="">미확정</option>
+                  {participantEntries.map((en) => (
                     <option key={en.entryId} value={en.entryId}>
-                      {en.displayName} ({en.clubLabel || "무소속"})
+                      {en.clubLabel
+                        ? `${en.displayName} (${en.clubLabel})`
+                        : en.displayName}
                     </option>
                   ))}
                 </select>
@@ -486,10 +596,12 @@ export function AgotStandings() {
                   value={secondId}
                   onChange={(e) => setSecondId(e.target.value)}
                 >
-                  <option value="">미선택</option>
-                  {entries.map((en) => (
+                  <option value="">미확정</option>
+                  {participantEntries.map((en) => (
                     <option key={en.entryId} value={en.entryId}>
-                      {en.displayName} ({en.clubLabel || "무소속"})
+                      {en.clubLabel
+                        ? `${en.displayName} (${en.clubLabel})`
+                        : en.displayName}
                     </option>
                   ))}
                 </select>
@@ -504,10 +616,12 @@ export function AgotStandings() {
                   value={thirdAId}
                   onChange={(e) => setThirdAId(e.target.value)}
                 >
-                  <option value="">미선택</option>
-                  {entries.map((en) => (
+                  <option value="">미확정</option>
+                  {participantEntries.map((en) => (
                     <option key={en.entryId} value={en.entryId}>
-                      {en.displayName} ({en.clubLabel || "무소속"})
+                      {en.clubLabel
+                        ? `${en.displayName} (${en.clubLabel})`
+                        : en.displayName}
                     </option>
                   ))}
                 </select>
@@ -519,10 +633,12 @@ export function AgotStandings() {
                   value={thirdBId}
                   onChange={(e) => setThirdBId(e.target.value)}
                 >
-                  <option value="">미선택</option>
-                  {entries.map((en) => (
+                  <option value="">미확정</option>
+                  {participantEntries.map((en) => (
                     <option key={en.entryId} value={en.entryId}>
-                      {en.displayName} ({en.clubLabel || "무소속"})
+                      {en.clubLabel
+                        ? `${en.displayName} (${en.clubLabel})`
+                        : en.displayName}
                     </option>
                   ))}
                 </select>
