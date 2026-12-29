@@ -49,6 +49,7 @@ export function AgotMatches() {
     tournaments,
     activeTournament,
     selectTournament,
+    competitionsQuery,
     competitions,
     activeCompetition,
     selectCompetition,
@@ -140,6 +141,14 @@ export function AgotMatches() {
     });
   }, [allMatches, stageFilter, groupFilter]);
 
+  const isLoadingMatches =
+    (Boolean(activeTournament) && competitionsQuery.isPending) ||
+    (Boolean(compId) && (matchesQuery.isPending || drawQuery.isPending));
+  const isRefreshingMatches =
+    !isLoadingMatches &&
+    Boolean(compId) &&
+    (matchesQuery.isFetching || drawQuery.isFetching);
+
   function openResultModal(m: NormalizedAgotMatch) {
     setEditingMatch(m);
     setModalError("");
@@ -200,6 +209,13 @@ export function AgotMatches() {
     );
     if (setRows.some(({ a, b }) => a || b)) updateScores(rows);
     else setSetRows(rows);
+  }
+
+  function handleResetResultForm() {
+    setSetRows((rows) => rows.map(() => ({ a: "", b: "" })));
+    setSideAWinsInput("");
+    setSideBWinsInput("");
+    setModalError("");
   }
 
   async function handleSaveResult(e: React.FormEvent) {
@@ -370,166 +386,209 @@ export function AgotMatches() {
           onSelectCompetition={selectCompetition}
         />
 
-        {/* 요약 카드 4개 */}
-        <div className="agot-stat-grid">
-          <div className="agot-stat-card">
-            <div className="agot-stat-top">
-              <span>전체 경기</span>
-              <span className="agot-stat-icon">
-                <PlayCircle size={15} />
-              </span>
+        {isLoadingMatches ? (
+          <section className="agot-card">
+            <div className="empty" role="status">
+              <span className="spinner" />
+              경기 목록을 불러오는 중입니다…
             </div>
-            <div className="agot-stat-value">{stats.total}</div>
-            <div className="agot-stat-sub">경기</div>
-          </div>
-
-          <div className="agot-stat-card">
-            <div className="agot-stat-top">
-              <span>완료 경기</span>
-              <span className="agot-stat-icon">
-                <CheckCircle2 size={15} />
-              </span>
-            </div>
-            <div className="agot-stat-value">{stats.completed}</div>
-            <div className="agot-stat-sub">경기</div>
-          </div>
-
-          <div className="agot-stat-card">
-            <div className="agot-stat-top">
-              <span>미완료 경기</span>
-              <span className="agot-stat-icon">
-                <Clock size={15} />
-              </span>
-            </div>
-            <div className="agot-stat-value">{stats.pending}</div>
-            <div className="agot-stat-sub">경기</div>
-          </div>
-
-          <div className="agot-stat-card">
-            <div className="agot-stat-top">
-              <span>진행률</span>
-              <span className="agot-stat-icon">
-                <TrendingUp size={15} />
-              </span>
-            </div>
-            <div className="agot-stat-value">{stats.rate}%</div>
-            <div className="agot-stat-sub">부전승 제외</div>
-          </div>
-        </div>
-
-        {/* 경기 목록 */}
-        <section className="agot-card">
-          <div className="agot-card-header">
-            <h2>경기 목록 {filteredMatches.length}경기</h2>
-          </div>
-
-          <div className="agot-select-grid agot-no-print" style={{ marginBottom: 16 }}>
-            <div className="field">
-              <label htmlFor="match-stage-filter">경기 상태 / 단계</label>
-              <select
-                id="match-stage-filter"
-                value={stageFilter}
-                onChange={(e) => setStageFilter(e.target.value)}
+          </section>
+        ) : matchesQuery.error ? (
+          <section className="agot-card">
+            <div className="empty" role="alert">
+              <strong>경기 목록을 불러오지 못했습니다</strong>
+              <p>{matchesQuery.error.message}</p>
+              <button
+                type="button"
+                className="agot-btn"
+                onClick={() => {
+                  void drawQuery.refetch();
+                  void matchesQuery.refetch();
+                }}
               >
-                <option value="ALL">전체</option>
-                <option value="PENDING">대기</option>
-                <option value="COMPLETED">완료</option>
-                <option value="GROUP">예선 조별리그</option>
-                <option value="KNOCKOUT">본선 토너먼트</option>
-              </select>
+                다시 시도
+              </button>
+            </div>
+          </section>
+        ) : (
+          <>
+            {/* 요약 카드 4개 */}
+            <div className="agot-stat-grid">
+              <div className="agot-stat-card">
+                <div className="agot-stat-top">
+                  <span>전체 경기</span>
+                  <span className="agot-stat-icon">
+                    <PlayCircle size={15} />
+                  </span>
+                </div>
+                <div className="agot-stat-value">{stats.total}</div>
+                <div className="agot-stat-sub">경기</div>
+              </div>
+
+              <div className="agot-stat-card">
+                <div className="agot-stat-top">
+                  <span>완료 경기</span>
+                  <span className="agot-stat-icon">
+                    <CheckCircle2 size={15} />
+                  </span>
+                </div>
+                <div className="agot-stat-value">{stats.completed}</div>
+                <div className="agot-stat-sub">경기</div>
+              </div>
+
+              <div className="agot-stat-card">
+                <div className="agot-stat-top">
+                  <span>미완료 경기</span>
+                  <span className="agot-stat-icon">
+                    <Clock size={15} />
+                  </span>
+                </div>
+                <div className="agot-stat-value">{stats.pending}</div>
+                <div className="agot-stat-sub">경기</div>
+              </div>
+
+              <div className="agot-stat-card">
+                <div className="agot-stat-top">
+                  <span>진행률</span>
+                  <span className="agot-stat-icon">
+                    <TrendingUp size={15} />
+                  </span>
+                </div>
+                <div className="agot-stat-value">{stats.rate}%</div>
+                <div className="agot-stat-sub">부전승 제외</div>
+              </div>
             </div>
 
-            <div className="field">
-              <label htmlFor="match-group-filter">조</label>
-              <select
-                id="match-group-filter"
-                value={groupFilter}
-                onChange={(e) => setGroupFilter(e.target.value)}
-              >
-                <option value="ALL">전체</option>
-                {groupOptions.map((g) => (
-                  <option key={g.groupId} value={g.groupId}>
-                    {g.groupName}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
+            {/* 경기 목록 */}
+            <section className="agot-card">
+              <div className="agot-card-header">
+                <div className="flex items-center gap-2">
+                  <h2>경기 목록 {filteredMatches.length}경기</h2>
+                  {isRefreshingMatches && (
+                    <span
+                      className="muted inline-flex items-center gap-1.5"
+                      role="status"
+                      style={{ fontSize: 12 }}
+                    >
+                      <span
+                        className="spinner"
+                        style={{ width: 12, height: 12, borderWidth: 2 }}
+                      />
+                      불러오는 중…
+                    </span>
+                  )}
+                </div>
+              </div>
 
-          {filteredMatches.length === 0 ? (
-            <div className="agot-notice-box">
-              조회된 경기가 없습니다. 먼저 <strong>조 편성 및 대진표</strong> 화면에서
-              대진표를 생성해주세요.
-            </div>
-          ) : (
-            <div className="agot-table-wrap">
-              <table className="agot-table">
-                <thead>
-                  <tr>
-                    <th>경기번호</th>
-                    <th>단계</th>
-                    <th>회전 / 탁구대</th>
-                    <th>선수 A</th>
-                    <th>세트</th>
-                    <th>선수 B</th>
-                    <th>승자</th>
-                    <th>상태</th>
-                    <th className="agot-no-print">기록</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredMatches.map((m) => {
-                    const isDone = m.status === "COMPLETED";
-                    return (
-                      <tr key={m.matchId}>
-                        <td>{m.matchCode}</td>
-                        <td>{m.stageLabel}</td>
-                        <td>{m.rotationLabel}</td>
-                        <td>
-                          <strong>{m.sideAName}</strong>
-                        </td>
-                        <td>
-                          <strong>
-                            {isDone ? `${m.sideASets} : ${m.sideBSets}` : "-"}
-                          </strong>
-                        </td>
-                        <td>
-                          <strong>{m.sideBName}</strong>
-                        </td>
-                        <td>
-                          {resultSideLabel(
-                            m.winnerName,
-                            activeCompetition?.isTeam,
-                          )}
-                        </td>
-                        <td>
-                          <span
-                            className={`agot-pill ${isDone ? "teal" : "amber"}`}
-                          >
-                            {isDone ? "완료" : "대기"}
-                          </span>
-                        </td>
-                        <td className="agot-no-print">
-                          {!m.isBye && (
-                            <button
-                              type="button"
-                              className={`agot-btn sm ${
-                                isDone ? "" : "primary"
-                              }`}
-                              onClick={() => openResultModal(m)}
-                            >
-                              {isDone ? "수정" : "입력"}
-                            </button>
-                          )}
-                        </td>
+              <div className="agot-select-grid agot-no-print" style={{ marginBottom: 16 }}>
+                <div className="field">
+                  <label htmlFor="match-stage-filter">경기 상태 / 단계</label>
+                  <select
+                    id="match-stage-filter"
+                    value={stageFilter}
+                    onChange={(e) => setStageFilter(e.target.value)}
+                  >
+                    <option value="ALL">전체</option>
+                    <option value="PENDING">대기</option>
+                    <option value="COMPLETED">완료</option>
+                    <option value="GROUP">예선 조별리그</option>
+                    <option value="KNOCKOUT">본선 토너먼트</option>
+                  </select>
+                </div>
+
+                <div className="field">
+                  <label htmlFor="match-group-filter">조</label>
+                  <select
+                    id="match-group-filter"
+                    value={groupFilter}
+                    onChange={(e) => setGroupFilter(e.target.value)}
+                  >
+                    <option value="ALL">전체</option>
+                    {groupOptions.map((g) => (
+                      <option key={g.groupId} value={g.groupId}>
+                        {g.groupName}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {filteredMatches.length === 0 ? (
+                <div className="agot-notice-box">
+                  조회된 경기가 없습니다. 먼저 <strong>조 편성 및 대진표</strong> 화면에서
+                  대진표를 생성해주세요.
+                </div>
+              ) : (
+                <div className="agot-table-wrap">
+                  <table className="agot-table">
+                    <thead>
+                      <tr>
+                        <th>경기번호</th>
+                        <th>단계</th>
+                        <th>회전 / 탁구대</th>
+                        <th>선수 A</th>
+                        <th>세트</th>
+                        <th>선수 B</th>
+                        <th>승자</th>
+                        <th>상태</th>
+                        <th className="agot-no-print">기록</th>
                       </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
+                    </thead>
+                    <tbody>
+                      {filteredMatches.map((m) => {
+                        const isDone = m.status === "COMPLETED";
+                        return (
+                          <tr key={m.matchId}>
+                            <td>{m.matchCode}</td>
+                            <td>{m.stageLabel}</td>
+                            <td>{m.rotationLabel}</td>
+                            <td>
+                              <strong>{m.sideAName}</strong>
+                            </td>
+                            <td>
+                              <strong>
+                                {isDone ? `${m.sideASets} : ${m.sideBSets}` : "-"}
+                              </strong>
+                            </td>
+                            <td>
+                              <strong>{m.sideBName}</strong>
+                            </td>
+                            <td>
+                              {resultSideLabel(
+                                m.winnerName,
+                                activeCompetition?.isTeam,
+                              )}
+                            </td>
+                            <td>
+                              <span
+                                className={`agot-pill ${isDone ? "teal" : "amber"}`}
+                              >
+                                {isDone ? "완료" : "대기"}
+                              </span>
+                            </td>
+                            <td className="agot-no-print">
+                              {!m.isBye && (
+                                <button
+                                  type="button"
+                                  className={`agot-btn sm ${
+                                    isDone ? "" : "primary"
+                                  }`}
+                                  onClick={() => openResultModal(m)}
+                                >
+                                  {isDone ? "수정" : "입력"}
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          </>
+        )}
       </QueryState>
 
       {/* 경기 결과 입력 모달 */}
@@ -676,6 +735,14 @@ export function AgotMatches() {
             )}
 
             <div className="agot-modal-footer">
+              <button
+                type="button"
+                className="agot-btn"
+                onClick={handleResetResultForm}
+                disabled={busy}
+              >
+                초기화
+              </button>
               <button
                 type="button"
                 className="agot-btn"
