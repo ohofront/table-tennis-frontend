@@ -70,8 +70,7 @@ export function AgotStandings() {
 
   const [busyGroupId, setBusyGroupId] = useState<number | null>(null);
   const [isAwardModalOpen, setIsAwardModalOpen] = useState(false);
-  const [isAwardsUnconfirmedDraft, setIsAwardsUnconfirmedDraft] =
-    useState(false);
+  const [unconfirmingAwards, setUnconfirmingAwards] = useState(false);
   const [explicitlyClearedCompIds, setExplicitlyClearedCompIds] = useState<
     Record<string, boolean>
   >({});
@@ -84,7 +83,6 @@ export function AgotStandings() {
   const [error, setError] = useState("");
 
   useEffect(() => {
-    setIsAwardsUnconfirmedDraft(false);
     setIsAwardModalOpen(false);
     setError("");
   }, [compId]);
@@ -132,34 +130,21 @@ export function AgotStandings() {
   const isExplicitlyCleared = Boolean(
     compId && explicitlyClearedCompIds[compId],
   );
+  const isAwardsConfirmed = Boolean(awardsData?.confirmed);
+
   const effectiveAwards = useMemo(() => {
-    if (isAwardsUnconfirmedDraft) return [];
     if (hasSavedAwards) return awardItems;
     if (isExplicitlyCleared) return [];
     return derivedKnockoutAwards;
   }, [
-    isAwardsUnconfirmedDraft,
     hasSavedAwards,
     awardItems,
     isExplicitlyCleared,
     derivedKnockoutAwards,
   ]);
 
-  const isShowingDerivedAwards =
-    !isAwardsUnconfirmedDraft &&
-    !hasSavedAwards &&
-    !isExplicitlyCleared &&
-    derivedKnockoutAwards.length > 0;
-
   useEffect(() => {
     if (!isAwardModalOpen) return;
-    if (isAwardsUnconfirmedDraft) {
-      setFirstId("");
-      setSecondId("");
-      setThirdAId("");
-      setThirdBId("");
-      return;
-    }
     const p1 = effectiveAwards.find((a) => a.place === 1);
     const p2 = effectiveAwards.find((a) => a.place === 2);
     const p3s = effectiveAwards.filter((a) => a.place === 3);
@@ -167,18 +152,39 @@ export function AgotStandings() {
     setSecondId(p2 && p2.entryId > 0 ? String(p2.entryId) : "");
     setThirdAId(p3s[0] && p3s[0].entryId > 0 ? String(p3s[0].entryId) : "");
     setThirdBId(p3s[1] && p3s[1].entryId > 0 ? String(p3s[1].entryId) : "");
-  }, [isAwardModalOpen, isAwardsUnconfirmedDraft, effectiveAwards]);
+  }, [isAwardModalOpen, effectiveAwards]);
 
-  function handleUnconfirmAwardsDraft() {
+  async function handleUnconfirmAwards() {
+    if (!compId) return;
     if (!isAdmin) {
       setError("관리자(ADMIN) 로그인 후 입상자 확정을 해제할 수 있습니다.");
       return;
     }
+    setUnconfirmingAwards(true);
     setError("");
-    setIsAwardsUnconfirmedDraft(true);
-    setFeedback(
-      "종목 입상자가 미확정 상태로 변경되었습니다. '입상자 지정 / 확정' 버튼을 눌러 확인 후 저장해주세요.",
-    );
+    setFeedback("");
+    try {
+      const currentAwards = effectiveAwards
+        .filter((a) => a.entryId > 0)
+        .map((a) => ({ place: a.place, entryId: a.entryId }));
+      await api(
+        `/competitions/${compId}/awards`,
+        json("PUT", {
+          awards: currentAwards,
+          confirmed: false,
+        }),
+      );
+      await queryClient.invalidateQueries();
+      setFeedback(
+        "종목 입상자 확정이 해제되었습니다. '입상자 지정 / 확정' 버튼에서 입상 예정자를 수정할 수 있습니다.",
+      );
+    } catch (err) {
+      setError(
+        (err as Error).message || "입상자 확정 해제 처리에 실패했습니다.",
+      );
+    } finally {
+      setUnconfirmingAwards(false);
+    }
   }
 
   async function handleFinalizeGroup(
@@ -214,7 +220,7 @@ export function AgotStandings() {
 
   async function handleSaveAwards(e: React.FormEvent) {
     e.preventDefault();
-    if (!compId || !isAdmin) return;
+    if (!compId || !isAdmin || isAwardsConfirmed) return;
     const picks: { place: number; entryId: number }[] = [];
     if (firstId) picks.push({ place: 1, entryId: Number(firstId) });
     if (secondId) picks.push({ place: 2, entryId: Number(secondId) });
@@ -249,7 +255,6 @@ export function AgotStandings() {
         delete next[compId];
         return next;
       });
-      setIsAwardsUnconfirmedDraft(false);
       await queryClient.invalidateQueries();
       setFeedback(
         nextConfirmed
@@ -307,9 +312,7 @@ export function AgotStandings() {
   const champion = effectiveAwards.find((a) => a.place === 1);
   const runnerUp = effectiveAwards.find((a) => a.place === 2);
   const thirds = effectiveAwards.filter((a) => a.place === 3);
-  const canUnconfirmAwards =
-    !isAwardsUnconfirmedDraft &&
-    (effectiveAwards.length > 0 || Boolean(awardsData?.confirmed));
+  const canUnconfirmAwards = isAwardsConfirmed;
 
   return (
     <div>
@@ -480,23 +483,21 @@ export function AgotStandings() {
                   <Trophy size={16} /> 종목 입상자 관리
                 </span>
               </h2>
-              {isAwardsUnconfirmedDraft ? (
-                <span className="agot-pill amber">미확정 (저장 필요)</span>
-              ) : awardsData?.confirmed ? (
+              {isAwardsConfirmed ? (
                 <span className="agot-pill teal">입상자 확정됨</span>
-              ) : isShowingDerivedAwards ? (
-                <span className="agot-pill amber">본선 결과 반영</span>
-              ) : null}
+              ) : (
+                <span className="agot-pill amber">미확정</span>
+              )}
             </div>
             {isAdmin && activeCompetition && (
               <div className="flex items-center gap-2 agot-no-print">
                 <button
                   type="button"
                   className="agot-btn sm"
-                  disabled={!canUnconfirmAwards}
-                  onClick={handleUnconfirmAwardsDraft}
+                  disabled={!canUnconfirmAwards || unconfirmingAwards}
+                  onClick={() => void handleUnconfirmAwards()}
                 >
-                  확정 해제
+                  {unconfirmingAwards ? "해제 중…" : "확정 해제"}
                 </button>
                 <button
                   type="button"
@@ -571,12 +572,22 @@ export function AgotStandings() {
           </div>
 
           <form onSubmit={handleSaveAwards}>
+            {isAwardsConfirmed && (
+              <div
+                className="agot-notice-box"
+                style={{ marginTop: 0, marginBottom: 14 }}
+              >
+                현재 입상자가 확정된 상태입니다. 입상 예정자를 수정하려면 먼저{" "}
+                <strong>확정 해제</strong> 버튼을 눌러 미확정 상태로 변경해주세요.
+              </div>
+            )}
             <div className="agot-select-grid" style={{ marginBottom: 14 }}>
               <div className="field">
                 <label htmlFor="award-1st">우승 (1위)</label>
                 <select
                   id="award-1st"
                   value={firstId}
+                  disabled={isAwardsConfirmed}
                   onChange={(e) => setFirstId(e.target.value)}
                 >
                   <option value="">미확정</option>
@@ -594,6 +605,7 @@ export function AgotStandings() {
                 <select
                   id="award-2nd"
                   value={secondId}
+                  disabled={isAwardsConfirmed}
                   onChange={(e) => setSecondId(e.target.value)}
                 >
                   <option value="">미확정</option>
@@ -614,6 +626,7 @@ export function AgotStandings() {
                 <select
                   id="award-3rd-a"
                   value={thirdAId}
+                  disabled={isAwardsConfirmed}
                   onChange={(e) => setThirdAId(e.target.value)}
                 >
                   <option value="">미확정</option>
@@ -631,6 +644,7 @@ export function AgotStandings() {
                 <select
                   id="award-3rd-b"
                   value={thirdBId}
+                  disabled={isAwardsConfirmed}
                   onChange={(e) => setThirdBId(e.target.value)}
                 >
                   <option value="">미확정</option>
@@ -662,7 +676,7 @@ export function AgotStandings() {
               <button
                 type="submit"
                 className="agot-btn primary"
-                disabled={savingAwards}
+                disabled={savingAwards || isAwardsConfirmed}
               >
                 {savingAwards ? "저장 중…" : "입상자 확정 저장"}
               </button>
